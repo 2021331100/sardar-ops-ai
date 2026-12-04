@@ -1,0 +1,36 @@
+# SARDAR OPS AI - SLO configuration (owner: Milon). R1: these values live here, not in code.
+# Changing an objective, window or exclusion recomputes every open incident from stored
+# observations (PUT /api/slo/config), with no re-ingest.
+
+services:
+  payments-api:
+    edge_path: true
+    measured_at: gateway-edge
+    objective: 0.999          # 99.9%
+    window_days: 30
+    budgeting_method: occurrences   # occurrences | timeslices (R8)
+
+exclusions:                   # each rule reports what it removed and the indicator without it
+  - id: canary-route
+    enabled: true
+    match: { is_canary: true }
+  - id: mesh-local-rate-limit
+    enabled: true
+    match: { mesh_rejected: true }
+  - id: retried-attempt
+    enabled: true
+    match: { attempt_number_gt: 1 }
+
+burn_rate_ladder:             # long AND short window must both burn
+  - { tier: 1, long: 1h,  short: 5m,  factor: 14.4, action: page }
+  - { tier: 2, long: 6h,  short: 30m, factor: 6,    action: page }
+  - { tier: 3, long: 1d,  short: 2h,  factor: 3,    action: page }
+  - { tier: 4, long: 3d,  short: 6h,  factor: 1,    action: page }
+
+# Errata #5: a 5-minute fixture has no long window. Which assumption fills the rest:
+#   sustained   - the observed rate held for the whole window (A: 1h burn 142x)
+#   prior_clean - the time before the fixture was clean (A: 1h burn 11.8x, below 14.4x)
+# Both readings are shown in the UI; this one decides paging.
+long_window_assumption: sustained
+
+min_requests: 100             # below this many user-visible requests: "insufficient traffic", no burn alert
