@@ -1,0 +1,50 @@
+started 2026-12-04T09:35:20+00:00 commit 290a0cb python 3.14.0 Windows 11
+| reading | seed | scenario | run | excluded (canary/shed/retry) | user-visible bad / total | burn 5m | firing tiers | kind | severity | ms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| corrected | - | A | RUN-0001 | 0/0/0 | 4,260 / 30,000 | 142.0x | 1,2,3,4 | availability | SEV-1 | 930 |
+| corrected | - | B | RUN-0002 | 4242/0/0 | 18 / 25,758 | 0.7x | none | canary | SEV-2 | 792 |
+| corrected | - | C | RUN-0003 | 0/9000/0 | 105 / 21,000 | 5.0x | 3,4 | availability | SEV-1 | 792 |
+| corrected | - | D | RUN-0004 | 0/0/2400 | 1,200 / 30,000 | 40.0x | 1,2,3,4 | availability | SEV-1 | 848 |
+| corrected | - | E | RUN-0005 | 0/0/0 | 12 / 30,000 | 0.4x | none | pod | SEV-2 | 767 |
+| corrected | - | F | RUN-0006 | 0/0/0 | 4,260 / 30,000 | 142.0x | 1,2,3,4 | availability | SEV-1 | 876 |
+| corrected | - | G | RUN-0007 | 0/0/0 | 4,260 / 30,000 | 142.0x | 1,2,3,4 | availability | SEV-1 | 904 |
+| corrected | - | H | RUN-0008 | 0/0/0 | 19,704 / 30,000 | 656.8x | 1,2,3,4 | availability | SEV-1 | 792 |
+| part1 | - | A | RUN-0009 | 0/0/0 | 4,260 / 30,000 | 142.0x | 1,2,3,4 | availability | SEV-1 | 826 |
+| part1 | - | B | RUN-0010 | 4080/0/0 | 181 / 25,920 | 7.0x | 2,3,4 | availability | SEV-1 | 798 |
+| part1 | - | C | RUN-0011 | 0/9000/0 | 105 / 21,000 | 5.0x | 3,4 | availability | SEV-1 | 920 |
+| part1 | - | D | RUN-0012 | 0/0/2400 | 1,200 / 30,000 | 40.0x | 1,2,3,4 | availability | SEV-1 | 859 |
+| part1 | - | E | RUN-0013 | 0/0/0 | 12 / 30,000 | 0.4x | none | pod | SEV-2 | 980 |
+| part1 | - | F | RUN-0014 | 0/0/0 | 4,260 / 30,000 | 142.0x | 1,2,3,4 | availability | SEV-1 | 879 |
+| part1 | - | G | RUN-0015 | 0/0/0 | 4,260 / 30,000 | 142.0x | 1,2,3,4 | availability | SEV-1 | 830 |
+| part1 | - | H | RUN-0016 | 0/0/0 | 19,704 / 30,000 | 656.8x | 1,2,3,4 | availability | SEV-1 | 835 |
+| corrected | 7 | A | RUN-0017 | 0/0/0 | 4,260 / 30,000 | 142.0x | 1,2,3,4 | availability | SEV-1 | 850 |
+| corrected | 7 | B | RUN-0018 | 4242/0/0 | 18 / 25,758 | 0.7x | none | canary | SEV-2 | 772 |
+| corrected | 7 | C | RUN-0019 | 0/9000/0 | 105 / 21,000 | 5.0x | 3,4 | availability | SEV-1 | 838 |
+| corrected | 7 | D | RUN-0020 | 0/0/2400 | 1,200 / 30,000 | 40.0x | 1,2,3,4 | availability | SEV-1 | 862 |
+| corrected | 7 | E | RUN-0021 | 0/0/0 | 12 / 30,000 | 0.4x | none | pod | SEV-2 | 907 |
+| corrected | 7 | F | RUN-0022 | 0/0/0 | 4,260 / 30,000 | 142.0x | 1,2,3,4 | availability | SEV-1 | 928 |
+| corrected | 7 | G | RUN-0023 | 0/0/0 | 4,260 / 30,000 | 142.0x | 1,2,3,4 | availability | SEV-1 | 845 |
+| corrected | 7 | H | RUN-0024 | 0/0/0 | 19,704 / 30,000 | 656.8x | 1,2,3,4 | availability | SEV-1 | 932 |
+
+| file | run | incident | signature | severity | reason | related |
+|---|---|---|---|---|---|---|
+| I | RUN-0025 | INC-0025 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 98.6x over 5m, 44.5x over 1h: tier 1 threshold 14.4x crossed; the user | merchant SEV-2 |
+| J | RUN-0026 | INC-0026 | payments-api:merchant:M-1007 | SEV-2 | merchant burn 1000.0x over 5m, 1000.0x over 1h: tier 1 threshold 14.4x crossed for M-1007 only; the aggregate is a separ | - |
+| K | RUN-0027 | INC-0027 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 64.1x over 5m, 29.5x over 1h: tier 1 threshold 14.4x crossed; the user | merchant SEV-2 |
+| L | RUN-0028 | INC-0028 | payments-api:latency | SEV-1 | latency-300ms burn 100.0x over 5m, 50.0x over 1h: tier 1 threshold 14.4x crossed | availability SEV-2, merchant SEV-2 |
+| M | RUN-0029 | INC-0029 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 112.0x over 5m, 55.5x over 1h: tier 1 threshold 14.4x crossed; the use | merchant SEV-2 |
+| N | RUN-0030 | INC-0030 | payments-api:latency | SEV-1 | latency-300ms burn 100.0x over 5m, 50.0x over 1h: tier 1 threshold 14.4x crossed | merchant SEV-2 |
+| O | RUN-0031 | INC-0031 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 175.2x over 5m, 76.8x over 1h: tier 1 threshold 14.4x crossed; the use | merchant SEV-2 |
+| P | RUN-0032 | INC-0032 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 74.7x over 5m, 34.5x over 1h: tier 1 threshold 14.4x crossed; the user | merchant SEV-2 |
+| Q | RUN-0033 | INC-0033 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 99.4x over 5m, 44.8x over 1h: tier 1 threshold 14.4x crossed; the user | merchant SEV-2 |
+| latency-queueing | RUN-0034 | INC-0034 | payments-api:latency | SEV-1 | latency-300ms burn 100.0x over 5m, 66.7x over 1h: tier 1 threshold 14.4x crossed | availability SEV-2, merchant SEV-2 |
+| stats-missing | RUN-0035 | INC-0035 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 99.0x over 5m, 44.8x over 1h: tier 1 threshold 14.4x crossed; the user | merchant SEV-2 |
+| http2 | RUN-0036 | INC-0036 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 86.7x over 5m, 39.8x over 1h: tier 1 threshold 14.4x crossed; the user | merchant SEV-2 |
+| ambient-waypoint | RUN-0037 | INC-0037 | payments-api:merchant:M-1007 | SEV-2 | merchant burn 1000.0x over 5m, 1000.0x over 1h: tier 1 threshold 14.4x crossed for M-1007 only; the aggregate is a separ | - |
+| outlier-partial | RUN-0038 | INC-0038 | payments-api:latency | SEV-1 | latency-300ms burn 100.0x over 5m, 50.0x over 1h: tier 1 threshold 14.4x crossed | merchant SEV-2 |
+| outlier-full | RUN-0039 | INC-0039 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 249.4x over 5m, 105.3x over 1h: tier 1 threshold 14.4x crossed; the us | merchant SEV-2 |
+| gitops-revert-conflict | RUN-0040 | INC-0040 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 99.7x over 5m, 44.8x over 1h: tier 1 threshold 14.4x crossed; the user | merchant SEV-2 |
+| gitops-sync-window | RUN-0041 | INC-0041 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 98.2x over 5m, 44.5x over 1h: tier 1 threshold 14.4x crossed; the user | merchant SEV-2 |
+| gitops-flux-slow | RUN-0042 | INC-0042 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 99.4x over 5m, 30.7x over 1h: tier 1 threshold 14.4x crossed; the user | merchant SEV-2 |
+| authorship-ambiguity | RUN-0043 | INC-0043 | payments-api:availability:ledger-service | SEV-2 | internal dependency ledger-service: upstream burn 97.8x over 5m, 44.8x over 1h: tier 1 threshold 14.4x crossed; the user | merchant SEV-2 |
+finished 2026-12-04T09:35:45+00:00

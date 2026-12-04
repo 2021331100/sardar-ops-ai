@@ -37,6 +37,7 @@ PYTHONPATH=backend/src backend/.venv/bin/python -m sardar.adapters.store.migrate
 systemctl restart sardar-api@8001 sardar-api@8002 sardar-worker
 sleep 3
 systemctl is-active sardar-api@8001 sardar-api@8002 sardar-worker
-curl -fsS localhost:8220/api/ready && echo
+# 8220 sits behind the sign-in page (401 without a session), so check each instance directly.
+for p in 8001 8002; do curl -fsS "localhost:$p/api/ready"; echo; done
 echo "deployed $SHA"
 REMOTE

@@ -1,0 +1,8 @@
+# Owner: Milon. Copy to /etc/nginx/sardar-ops-ai-auth.conf on the VPS (NOT into sites-enabled, never into git with a real value).
+# Value = first 32 hex chars of sha256("sardar-ops-ai:" + lower(email) + ":" + password), as deploy/vps/auth/login.html computes it.
+# (32, not 64: a 64-char key overflows nginx's default map_hash_bucket_size, and we do not change global nginx settings.)
+#   printf 'sardar-ops-ai:%s:%s' "$EMAIL" "$PASSWORD" | sha256sum | cut -c1-32
+map $cookie_sardar_session $sardar_authed {
+    default 0;
+    "CHANGE_ME_32_HEX" 1;
+}

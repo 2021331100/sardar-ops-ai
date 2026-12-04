@@ -46,13 +46,17 @@ function Indicator({ ind, data }: { ind: LongIndicator; data: LongData }) {
   return (
     <Panel
       title={`${ind.id} (${ind.kind}, ${ind.budgeting_method}, objective ${pct(ind.objective, 2)})`}
-      description={
+      description={[
+        ind.scope === "internal" ? "Internal dependency, not the user-visible SLO." : null,
         ind.group_by
           ? `One indicator per ${ind.group_by}; the aggregate can stay healthy while one group fails.`
           : ind.first_page !== null
-            ? `First page at point ${ind.first_page}`
-            : "Did not page in this run."
-      }
+            ? `First page at point ${ind.first_page}.`
+            : "Did not page in this run.",
+        ind.assumption ? `Assumption: ${ind.assumption}.` : null,
+      ]
+        .filter(Boolean)
+        .join(" ")}
       actions={ind.first_page !== null ? <Timestamp value={pointTime(ind.first_page)} /> : undefined}
     >
       <div className="flex flex-col gap-3">

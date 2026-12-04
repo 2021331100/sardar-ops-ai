@@ -3,6 +3,7 @@ import { usePlatformStatus } from "./usePlatformStatus";
 
 export default function PlatformStatusWidget() {
   const { data, isError } = usePlatformStatus();
+  const firing = (data?.alerts ?? []).filter((a) => a.state === "firing");
   return (
     <section className="rounded-md border border-border bg-surface">
       <h2 className="border-b border-border px-4 py-2 text-md font-semibold">Platform</h2>
@@ -15,6 +16,12 @@ export default function PlatformStatusWidget() {
         <dd className="font-mono">{data?.db ?? "-"}</dd>
         <dt className="text-text-2">Instance</dt>
         <dd className="font-mono">{data?.instance ?? "-"}</dd>
+        <dt className="text-text-2">Worker</dt>
+        <dd className={data?.worker?.alive ? "text-ok" : "text-sev2"}>
+          {data?.worker ? (data.worker.alive ? "Alive" : "Not running") : "-"}
+        </dd>
+        <dt className="text-text-2">Alerts firing</dt>
+        <dd className={firing.length ? "text-sev1" : ""}>{firing.length ? firing.map((a) => a.name).join(", ") : "None"}</dd>
       </dl>
     </section>
   );

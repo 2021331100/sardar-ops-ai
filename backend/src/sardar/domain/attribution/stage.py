@@ -1,12 +1,178 @@
-"""PLACEHOLDER created by Sagor at H0 (CONTRACTS.md §2). Owner: Omi - replace freely."""
+"""Attribute stage (owner: Omi): read evidence through the ports, attribute, return the events.
+
+Follows the pipeline runner rules (CONTRACTS.md §4): the stage never writes events or
+changes status itself. It returns ``cause_attributed`` / ``cause_declined``,
+``injection_flagged`` and ``guardrail_triggered`` events, and the runner records them and
+moves the incident to ATTRIBUTED or NEEDS_REVIEW from ``ctx.attribution.verdict``.
+"""
 
 from __future__ import annotations
 
-from sardar.domain.types import PipelineContext, StageResult
+import dataclasses
+import importlib
+from datetime import timedelta
+from typing import Callable  # noqa: UP035  (CONTRACTS §1 allow-list has typing, not collections.abc)
+
+from sardar.domain.agent.guardrails import AgentBudget
+from sardar.domain.agent.loop import run_agent
+from sardar.domain.agent.tools import build_read_tools
+from sardar.domain.attribution.classify import expected_metrics
+from sardar.domain.attribution.enrich import enrich
+from sardar.domain.attribution.rank import ATTRIBUTED
+from sardar.domain.attribution.service import REQUEST_COUNTER, AttributionInputs, attribute
+from sardar.domain.codec import to_jsonable
+from sardar.domain.events import DomainEvent, EventType
+from sardar.domain.pipeline import stage_event
+from sardar.domain.ports import ChangeEventSource, Clock, LogQuery, MetricsQuery, Reasoning, TraceQuery
+from sardar.domain.types import MetricSample, PipelineContext, StageResult
+
+ACTOR = "sardar-attribution"
+ROLE = "agent"
+# composition hook on the adapter side (the domain imports no adapter module directly)
+WIRING = "sardar.adapters.reasoning.wiring:attribution_ports"
 
 
 class AttributeStage:
     name = "attribute"
 
+    def __init__(
+        self,
+        logs: LogQuery,
+        traces: TraceQuery,
+        changes: ChangeEventSource,
+        metrics: MetricsQuery | None = None,
+        config: dict | None = None,
+        reasoning: Reasoning | None = None,
+        clock: Clock | None = None,
+        budget: dict | None = None,
+        allowed_tools: list[str] | None = None,
+        stop_reason: Callable[[str], str | None] | None = None,
+        autonomy: Callable[[str], str] | None = None,
+    ) -> None:
+        self.logs = logs
+        self.traces = traces
+        self.changes = changes
+        self.metrics = metrics
+        self.config = config or {}
+        self.reasoning = reasoning
+        self.clock = clock
+        self.budget = budget
+        self.allowed_tools = allowed_tools
+        self.stop_reason = stop_reason or (lambda _incident_id: None)
+        self.autonomy = autonomy
+
+    @classmethod
+    def from_services(cls, services) -> AttributeStage:
+        module, _, attr = WIRING.partition(":")
+        ports = getattr(importlib.import_module(module), attr)(services)
+        return cls(**ports)
+
+    def _metric_names(self) -> list[str]:
+        names = {REQUEST_COUNTER}
+        for mode in ("pool_overflow", "host_ejection", "retry_exhausted", "rate_limited"):
+            names.update(expected_metrics(mode))
+        return sorted(names)
+
+    def _event(self, type_: str, payload: dict) -> DomainEvent:
+        return stage_event(type_, payload, actor=ACTOR, role=ROLE)
+
+    def _agent_enabled(self) -> bool:
+        return (
+            self.reasoning is not None
+            and self.clock is not None
+            and self.budget is not None
+            and bool(self.allowed_tools)
+            and bool(self.config.get("run_agent", True))
+        )
+
+    def _run_agent(self, ctx: PipelineContext, att, lookback, outcome) -> list[DomainEvent]:
+        """Let the agent investigate with read tools; it may propose, never decide (R15)."""
+        run, incident = ctx.run, ctx.incident
+        tools = build_read_tools(
+            run.id,
+            run.window_start,
+            run.window_end,
+            lookback,
+            self.logs,
+            self.traces,
+            self.changes,
+            self.metrics,
+        )
+        served = {e.id for c in att.candidates for e in c.evidence} | {
+            e.id for r in att.ruled_out for e in r.evidence
+        }
+        level = (lambda: self.autonomy(incident.id)) if self.autonomy else (lambda: incident.autonomy.value)
+        result = run_agent(
+            incident_id=incident.id,
+            goal="Check the ranked attribution against the evidence and propose it, or ask the operator.",
+            context={"attribution": to_jsonable(att), "service": incident.service},
+            reasoning=self.reasoning,
+            read_tools=tools,
+            allowed_tools=list(self.allowed_tools or []),
+            budget=AgentBudget.from_config(self.budget or {}),
+            clock=self.clock,
+            known_ids=served,
+            flagged_ids={ref.id for ref, _ in outcome.injection},
+            should_stop=lambda: self.stop_reason(incident.id),
+            autonomy=level,
+        )
+        events = [self._event(EventType.AGENT_STEP, to_jsonable(s)) for s in result.steps]
+        events += [self._event(EventType.GUARDRAIL_TRIGGERED, g) for g in result.guardrail_events]
+        if result.proposal is None:  # escalated, asked the operator, or a human took over
+            note = f"agent stopped: {result.stopped}" + (
+                f"; asks: {result.question}" if result.question else ""
+            )
+            ctx.attribution = dataclasses.replace(ctx.attribution, unknowns=[*ctx.attribution.unknowns, note])
+        return events
+
     def run(self, ctx: PipelineContext) -> StageResult:
-        return StageResult(proceed=True, reason="stub", events=[])
+        run = ctx.run
+        start, end = run.window_start, run.window_end
+        # changes that took effect before the window can still be the cause
+        lookback = start - timedelta(days=int(self.config.get("change_lookback_days", 7)))
+
+        samples: list[MetricSample] = []
+        if self.metrics is not None:
+            for name in self._metric_names():
+                samples.extend(self.metrics.series(run.id, name, {}, start, end))
+
+        changes = self.changes.list_changes(run.id, lookback, end)
+        inputs = AttributionInputs(
+            spans=self.traces.search(run.id, start, end),
+            logs=self.logs.search(run.id, start, end),
+            changes=changes,
+            metrics=samples,
+            window_end=end,
+            sources_searched=self.changes.searched_sources(),
+            queries={
+                "log": self.logs.describe_query(run_id=run.id),
+                "span": self.traces.describe_query(run_id=run.id),
+                "change": f"changes run_id={run.id} from {lookback.isoformat()} to {end.isoformat()}",
+            },
+        )
+        outcome = attribute(inputs, failure_window_points=int(self.config.get("failure_window_points", 60)))
+        att = outcome.attribution
+        guardrail_events: list[dict] = []
+        if self.reasoning is not None:
+            served = {r.id for r in [*inputs.spans, *inputs.logs, *inputs.changes, *inputs.metrics]}
+            cause_change = next((c for c in changes if att.cause and c.id == att.cause.change_event_id), None)
+            att, guardrail_events = enrich(att, self.reasoning, served.__contains__, cause_change)
+        ctx.attribution = att
+
+        events = [self._event(EventType.GUARDRAIL_TRIGGERED, p) for p in guardrail_events]
+        events += [
+            self._event(EventType.INJECTION_FLAGGED, {"evidence": to_jsonable(ref), "matched": patterns})
+            for ref, patterns in outcome.injection
+        ]
+        if ctx.incident is not None and self._agent_enabled():
+            events += self._run_agent(ctx, att, lookback, outcome)
+            att = ctx.attribution  # may carry the agent's stop note
+        verdict_event = EventType.CAUSE_ATTRIBUTED if att.verdict == ATTRIBUTED else EventType.CAUSE_DECLINED
+        events.append(
+            self._event(
+                verdict_event, {"attribution": to_jsonable(att), "missing_evidence": att.missing_evidence}
+            )
+        )
+        if att.verdict == ATTRIBUTED:
+            return StageResult(proceed=True, reason=att.narrative, events=events)
+        return StageResult(proceed=False, reason=f"{att.verdict}: operator review needed", events=events)

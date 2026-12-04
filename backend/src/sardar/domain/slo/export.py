@@ -44,6 +44,11 @@ def error_ratio_expr(spec: LongSliSpec, window: str) -> str:
         return (f"1 - (sum{by}(rate({spec.metric}{good}[{window}])) / "
                 f"sum{by}(rate({spec.metric}{total}[{window}])))")
     bad = selector(spec.match, spec.without, spec.bad)
+    if spec.total_match is not None:
+        total = selector(spec.total_match, spec.total_without)
+        join = f" / ignoring({spec.group_by}) group_left " if spec.group_by else " / "
+        return (f"sum{by}(rate({spec.metric}{bad}[{window}])){join}"
+                f"sum(rate({spec.metric}{total}[{window}]))")
     total = selector(spec.match, spec.without)
     return (f"sum{by}(rate({spec.metric}{bad}[{window}])) / "
             f"sum{by}(rate({spec.metric}{total}[{window}]))")
@@ -92,7 +97,7 @@ def openslo(specs: list[LongSliSpec], service: str) -> str:
             total = f"{spec.metric}{selector(spec.match, spec.without, {'le': '+Inf'})}"
             good_q, bad_q = f"sum(rate({good}[1m]))", None
         else:
-            total = f"{spec.metric}{selector(spec.match, spec.without)}"
+            total = f"{spec.metric}{selector(spec.total_match or spec.match, spec.total_without if spec.total_match else spec.without)}"
             bad_q = f"sum(rate({spec.metric}{selector(spec.match, spec.without, spec.bad)}[1m]))"
             good_q = None
         total_q = f"sum(rate({total}[1m]))"

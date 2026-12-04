@@ -1,6 +1,6 @@
 // Owner: Sagor. App shell: left nav, environment bar (fixture reading, adapters, instance, role), degraded banner.
 import {
-  Activity, CheckSquare, FlaskConical, GaugeCircle, GraduationCap, LayoutGrid, ListTree, Server, SlidersHorizontal,
+  CheckSquare, FlaskConical, GaugeCircle, GraduationCap, LayoutGrid, ListTree, Server, SlidersHorizontal,
 } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
 import { usePlatformStatus } from "../features/platform/usePlatformStatus";
@@ -91,7 +91,7 @@ export function Shell() {
     <div className="flex h-full">
       <nav className="flex w-52 shrink-0 flex-col border-r border-border bg-surface">
         <div className="flex h-10 items-center gap-2 border-b border-border px-4 font-semibold">
-          <Activity size={16} className="text-accent" aria-hidden />
+          <img src="/logo.svg" alt="" width={20} height={20} className="shrink-0" />
           SARDAR OPS AI
         </div>
         <ul className="py-2">

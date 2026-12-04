@@ -38,7 +38,7 @@ def observe(run_id):
     obs = observe_store()
     ctx = PipelineContext(run=obs.scenario_run(obs.get_run(run_id)), incident=None, anomaly=None)
     cmd = deps.incident_command()
-    Pipeline(build_observe_stages(obs, cmd), cmd).run(ctx)
+    Pipeline(build_observe_stages(obs), cmd).run(ctx)
     return ctx
 
 
