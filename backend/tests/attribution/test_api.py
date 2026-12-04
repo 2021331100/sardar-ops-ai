@@ -1,0 +1,163 @@
+"""Attribution, evidence and revisions API over a real SQLite store.
+
+The fixture is ingested through the ACLs, the AttributeStage runs on the SQLite
+adapters and writes through the IncidentCommand port, then the API serves it.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from sardar.adapters.logs.evidence import EvidenceRepo
+from sardar.adapters.store.migrate import migrate
+from sardar.adapters.traces.otlp import parse_ts
+from sardar.app import config, deps
+from sardar.domain.attribution.stage import AttributeStage
+from sardar.domain.types import Anomaly, EvidenceKind, PipelineContext, ScenarioRun
+
+SRE = {"X-Role": "sre", "X-Actor": "sre-demo"}
+AGENT = {"X-Role": "agent", "X-Actor": "auto-agent"}
+RUN = "RUN-0001"
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("SARDAR_DB", str(tmp_path / "api.db"))
+    config.settings.cache_clear()
+    migrate(config.settings().db_path)
+    from sardar.app.main import create_app
+
+    yield TestClient(create_app()), deps.incident_command(), EvidenceRepo(config.settings().db_path)
+    config.settings.cache_clear()
+
+
+def attribute_fixture(svc, repo, data):
+    repo.ingest(RUN, data)
+    start, end = parse_ts(data["window"]["start"]), parse_ts(data["window"]["end"])
+    anomaly = Anomaly(
+        RUN,
+        "payments-api",
+        "availability",
+        "availability:payments-api",
+        datetime(2026, 12, 4, tzinfo=UTC),
+        None,
+        {},
+    )
+    incident = svc.open(anomaly, "auto-agent")
+    run = ScenarioRun(RUN, "T", None, "corrected", start, end, end)
+    ctx = PipelineContext(run=run, incident=incident, anomaly=anomaly)
+    stage = AttributeStage(repo.logs, repo.traces, repo.changes(RUN), command=svc)
+    stage.run(ctx)
+    return incident.id
+
+
+@pytest.fixture()
+def scenario_A(load_fixture):
+    return load_fixture("corrected/scenario-A.compact.json")
+
+
+def test_attribution_and_every_cited_record_opens(env, scenario_A):
+    client, svc, repo = env
+    inc = attribute_fixture(svc, repo, scenario_A)
+    att = client.get(f"/api/incidents/{inc}/attribution").json()
+    assert att["verdict"] == "attributed" and att["review_state"] == "unconfirmed"
+    assert client.get(f"/api/incidents/{inc}").json()["status"] == "ATTRIBUTED"
+    refs = att["cause"]["evidence"] + [e for r in att["ruled_out"] for e in r["evidence"]]
+    assert {r["kind"] for r in refs} >= {"log", "span", "change"}
+    for ref in refs:
+        if ref["kind"] == EvidenceKind.METRIC.value:
+            continue  # served by the observations API
+        r = client.get(f"/api/evidence/{ref['kind']}/{ref['id']}", params={"run_id": RUN})
+        assert r.status_code == 200, ref
+        assert r.json()["record"]["id"] == ref["id"] and r.json()["query"]
+
+
+def test_unknown_evidence_is_not_found_never_substituted(env, scenario_A):
+    client, svc, repo = env
+    attribute_fixture(svc, repo, scenario_A)
+    r = client.get("/api/evidence/log/LOG-DOES-NOT-EXIST")
+    assert r.status_code == 404 and "LOG-DOES-NOT-EXIST" in r.json()["message"]
+    assert client.get("/api/evidence/thing/x").status_code == 422
+
+
+def test_revisions_and_changes(env, scenario_A):
+    client, svc, repo = env
+    inc = attribute_fixture(svc, repo, scenario_A)
+    cause_id = client.get(f"/api/incidents/{inc}/attribution").json()["cause"]["change_event_id"]
+    changes = client.get("/api/changes", params={"run_id": RUN}).json()
+    assert changes["sources_searched"]
+    cause = next(c for c in changes["changes"] if c["id"] == cause_id)
+    if cause["path"]:
+        revs = client.get("/api/revisions", params={"path": cause["path"]}).json()
+        assert cause_id in [x["id"] for x in revs]
+    assert client.get("/api/revisions", params={"path": "no/such/file.yaml"}).status_code == 404
+
+
+def test_confirm_needs_a_human_and_is_recorded(env, scenario_A):
+    client, svc, repo = env
+    inc = attribute_fixture(svc, repo, scenario_A)
+    body = {"action": "confirm", "rationale": "matches the overflow counters"}
+    assert client.post(f"/api/incidents/{inc}/attribution", json=body, headers=AGENT).status_code == 403
+    r = client.post(f"/api/incidents/{inc}/attribution", json=body, headers=SRE)
+    assert r.status_code == 200
+    assert client.get(f"/api/incidents/{inc}/attribution").json()["review_state"] == "confirmed"
+    types = [e["type"] for e in client.get(f"/api/history/{inc}").json()]
+    assert "cause_confirmed" in types and "cause_attributed" in types
+
+
+def test_correct_replaces_the_cause_and_keeps_before(env, scenario_A):
+    client, svc, repo = env
+    inc = attribute_fixture(svc, repo, scenario_A)
+    before = client.get(f"/api/incidents/{inc}/attribution").json()
+    body = {
+        "action": "correct",
+        "rationale": "the pool size was the real limit",
+        "correction": {
+            "object_ref": before["cause"]["object_ref"],
+            "field": "spec.x",
+            "previous": "1",
+            "current": "2",
+        },
+    }
+    r = client.post(f"/api/incidents/{inc}/attribution", json=body, headers=SRE)
+    assert r.status_code == 200 and r.json()["cause"]["field"] == "spec.x"
+    after = client.get(f"/api/incidents/{inc}/attribution").json()
+    assert after["review_state"] == "corrected"
+    event = next(e for e in client.get(f"/api/history/{inc}").json() if e["type"] == "cause_corrected")
+    assert event["payload"]["before"]["cause"]["field"] == before["cause"]["field"]
+
+
+def test_correct_without_cause_and_decline_after_attributed_are_refused(env, scenario_A):
+    client, svc, repo = env
+    inc = attribute_fixture(svc, repo, scenario_A)
+    r = client.post(
+        f"/api/incidents/{inc}/attribution", json={"action": "correct", "rationale": "x"}, headers=SRE
+    )
+    assert r.status_code == 422
+    r = client.post(
+        f"/api/incidents/{inc}/attribution", json={"action": "decline", "rationale": "x"}, headers=SRE
+    )
+    assert r.status_code == 422 and "ATTRIBUTED" in r.json()["message"]
+
+
+def test_declined_incident_can_be_named_by_operator(env, load_fixture):
+    client, svc, repo = env
+    inc = attribute_fixture(svc, repo, load_fixture("advanced/scenario-P.json"))
+    assert client.get(f"/api/incidents/{inc}").json()["status"] == "NEEDS_REVIEW"
+    body = {
+        "action": "correct",
+        "rationale": "found it in the audit log",
+        "correction": {"object_ref": "DestinationRule/ledger-service", "field": "spec.y"},
+    }
+    assert client.post(f"/api/incidents/{inc}/attribution", json=body, headers=SRE).status_code == 200
+    assert client.get(f"/api/incidents/{inc}").json()["status"] == "ATTRIBUTED"
+
+
+def test_no_attribution_yet_is_not_found(env):
+    client, svc, _ = env
+    a = Anomaly(RUN, "x", "availability", "availability:x", datetime(2026, 12, 4, tzinfo=UTC), None, {})
+    inc = svc.open(a, "auto-agent")
+    assert client.get(f"/api/incidents/{inc.id}/attribution").status_code == 404
