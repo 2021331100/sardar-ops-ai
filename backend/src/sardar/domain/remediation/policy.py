@@ -104,11 +104,15 @@ class AutonomyPolicy:
         return self._record("autonomy_changed", actor, role, reason, at,
                             {"scope": f"action:{kind}", "from": before.value, "to": target.value})
 
-    def kill_switch(self, on: bool, actor: str, role: str, reason: str, at: datetime | None = None) -> dict:
+    def kill_switch(self, on: bool, actor: str, role: str, reason: str, at: datetime | None = None) -> dict | None:
+        """Turn the kill switch on or off. Returns the history entry, or None when it already was in that state:
+        a repeated press changes nothing, so it is not recorded as a toggle ("on -> on")."""
         if not reason or not reason.strip():
             raise PolicyError("VALIDATION_FAILED", "the kill switch needs a written reason")
         self._check_role(role, raising=not on, what="turning the kill switch off")
         before = self.kill_switch_on
+        if before == bool(on):
+            return None
         self.kill_switch_on = bool(on)
         return self._record("kill_switch_toggled", actor, role, reason, at, {"from": before, "to": bool(on)})
 
