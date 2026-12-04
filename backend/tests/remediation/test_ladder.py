@@ -109,7 +109,11 @@ def test_an_attempt_already_made_is_not_repeated(config):
                "target": "DestinationRule/ledger-service", "applied_value": "200", "note": "did not help"}
     result = plan(config, attribution(), previous_attempts=[attempt])
     assert "roll_back" not in [a.kind for a in result.plan.actions]
-    assert "already tried" in next(s.reason for s in result.skipped if s.kind == "roll_back")
+    reason = next(s.reason for s in result.skipped if s.kind == "roll_back")
+    assert "already tried: did not help" in reason
+    assert attempt["at"] not in reason, "the note says when; a bare ISO time next to it reads as a second time"
+    bare = plan(config, attribution(), previous_attempts=[{k: v for k, v in attempt.items() if k != "note"}])
+    assert f"already tried at {attempt['at']}" in next(s.reason for s in bare.skipped if s.kind == "roll_back")
 
 
 def test_quarantine_only_for_a_subset_or_one_replica(config):

@@ -207,9 +207,10 @@ class LadderBuilder:
         for attempt in attempts:
             if _get(attempt, "action") == "roll_back" and _get(attempt, "target") == ref \
                     and str(_get(attempt, "applied_value")) == str(previous):
+                # the note carries its own time as the fixture wrote it; the bare `at` is UTC
                 note = _get(attempt, "note")
-                return (f"rolling {fld} back to {previous} was already tried at {_get(attempt, 'at')}"
-                        f"{': ' + note if note else ''}; the same step is not repeated")
+                tried = f": {note}" if note else f" at {_get(attempt, 'at')}"
+                return f"rolling {fld} back to {previous} was already tried{tried}; the same step is not repeated"
         args = {"object_ref": ref, "field": fld, "from_value": current, "to_value": previous,
                 "change_event_id": _get(cause, "change_event_id"), "via": "apply", "fields": fields}
         names = ", ".join(f"{f['field']} {f['from_value']} -> {f['to_value']}" for f in fields)
