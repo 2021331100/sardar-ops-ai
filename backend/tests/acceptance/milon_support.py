@@ -27,7 +27,8 @@ SERVICE = "payments-api"
 def case(file: str, case_id: str) -> dict:
     path = CASES / file
     if not path.exists():
-        pytest.skip("organizer acceptance cases not present")
+        # case() runs at import time (CASE = case(...)), so skip the whole module when the organizer pack is absent (CI).
+        pytest.skip("organizer acceptance cases not present (pset_final/ is not cloned)", allow_module_level=True)
     data = json.loads(path.read_text(encoding="utf-8"))
     return next(c for c in data["cases"] if c["id"] == case_id)
 
