@@ -22,6 +22,7 @@ from sardar.domain.attribution.rank import ATTRIBUTED
 from sardar.domain.attribution.service import REQUEST_COUNTER, AttributionInputs, attribute
 from sardar.domain.codec import to_jsonable
 from sardar.domain.events import DomainEvent, EventType
+from sardar.domain.learn.rules import Applied, LearnedRule, apply_learning
 from sardar.domain.pipeline import stage_event
 from sardar.domain.ports import ChangeEventSource, Clock, LogQuery, MetricsQuery, Reasoning, TraceQuery
 from sardar.domain.types import MetricSample, PipelineContext, StageResult
@@ -48,6 +49,7 @@ class AttributeStage:
         allowed_tools: list[str] | None = None,
         stop_reason: Callable[[str], str | None] | None = None,
         autonomy: Callable[[str], str] | None = None,
+        learned_rules: Callable[[], list[LearnedRule]] | None = None,
     ) -> None:
         self.logs = logs
         self.traces = traces
@@ -60,6 +62,7 @@ class AttributeStage:
         self.allowed_tools = allowed_tools
         self.stop_reason = stop_reason or (lambda _incident_id: None)
         self.autonomy = autonomy
+        self.learned_rules = learned_rules
 
     @classmethod
     def from_services(cls, services) -> AttributeStage:
@@ -157,9 +160,14 @@ class AttributeStage:
             served = {r.id for r in [*inputs.spans, *inputs.logs, *inputs.changes, *inputs.metrics]}
             cause_change = next((c for c in changes if att.cause and c.id == att.cause.change_event_id), None)
             att, guardrail_events = enrich(att, self.reasoning, served.__contains__, cause_change)
+        learned: list[Applied] = []
+        if self.learned_rules is not None:
+            service = ctx.incident.service if ctx.incident is not None else None
+            att, learned = apply_learning(att, self.learned_rules(), {c.id: c for c in changes}, service)
         ctx.attribution = att
 
         events = [self._event(EventType.GUARDRAIL_TRIGGERED, p) for p in guardrail_events]
+        events += [self._event(EventType.LEARNING_APPLIED, to_jsonable(a)) for a in learned]
         events += [
             self._event(EventType.INJECTION_FLAGGED, {"evidence": to_jsonable(ref), "matched": patterns})
             for ref, patterns in outcome.injection

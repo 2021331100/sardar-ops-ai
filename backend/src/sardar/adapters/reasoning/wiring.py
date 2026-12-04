@@ -12,6 +12,7 @@ from typing import Any
 
 from sardar.adapters.logs.evidence import EvidenceRepo
 from sardar.adapters.reasoning.factory import make_reasoning
+from sardar.adapters.reasoning.learning_store import LearningStore
 from sardar.app.config import REPO_ROOT, load_yaml
 
 # Milon's per-run metric store (MetricsQuery); without it attribution runs on traces and logs
@@ -45,6 +46,7 @@ def attribution_ports(services: Any) -> dict[str, Any]:
         "allowed_tools": allowed_agent_tools(agent_cfg),
         "stop_reason": lambda incident_id: takeover_reason(services.store, incident_id),
         "autonomy": lambda incident_id: _autonomy(services, incident_id),
+        "learned_rules": LearningStore(services.store.db_path).rules,
     }
 
 
