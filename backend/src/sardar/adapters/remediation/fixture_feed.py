@@ -125,30 +125,32 @@ class FixtureSafetyFeed:
         )
 
 
-class FixtureRunLookup:
-    """RunLookup over Milon's scenario_runs (through his ObserveStore) when it is on main.
+def run_info(run: Any) -> RunInfo:
+    """A ScenarioRun (Milon's RunCatalog, the pipeline context) as the subset remediation keeps."""
+    return RunInfo(run.id, run.scenario, run.reading, run.window_start, run.window_end, run.sim_now)
 
-    `extra` lets tests and the replay harness register runs directly.
+
+class FixtureRunLookup:
+    """RunLookup over the RunCatalog port (CONTRACTS §4: `get_run(run_id) -> ScenarioRun | None`).
+
+    `extra` lets tests and the pipeline register runs directly (the stage registers ctx.run), so a plan
+    can be made even before Milon's RunCatalogAdapter is on main. An unknown run is NOT_FOUND, never
+    another run.
     """
 
-    def __init__(self, db_path: str | Path, extra: dict[str, RunInfo] | None = None) -> None:
+    def __init__(self, db_path: str | Path, extra: dict[str, RunInfo] | None = None, catalog: Any = None) -> None:
         self.db_path = db_path
         self.extra = dict(extra or {})
+        self.catalog = catalog
 
-    def register(self, run: RunInfo) -> None:
-        self.extra[run.id] = run
+    def register(self, run: Any) -> None:
+        info = run if isinstance(run, RunInfo) else run_info(run)
+        self.extra[info.id] = info
 
     def run(self, run_id: str) -> RunInfo:
         if run_id in self.extra:
             return self.extra[run_id]
-        try:
-            from sardar.adapters.ingest.observe_store import ObserveStore  # Milon; present once merged
-        except ImportError:
-            ObserveStore = None  # noqa: N806
-        if ObserveStore is not None:
-            store = ObserveStore(self.db_path)
-            doc = store.get_run(run_id)
-            if doc is not None:
-                r = store.scenario_run(doc)
-                return RunInfo(r.id, r.scenario, r.reading, r.window_start, r.window_end, r.sim_now)
+        found = self.catalog.get_run(run_id) if self.catalog is not None else None
+        if found is not None:
+            return run_info(found)
         raise NotFound(f"Run {run_id} not found", detail=f"no scenario run with id {run_id!r}; replay the scenario first")

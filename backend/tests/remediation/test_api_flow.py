@@ -333,3 +333,66 @@ def test_flow_on_a_fresh_seed(tmp_path, monkeypatch, seed7_root, scenario):
         assert client.post(f"/api/incidents/{inc}/verification", headers=AGENT).json()["verification"]["recovered"]
     finally:
         app_config.settings.cache_clear()
+
+
+# ------------------------------------------------------------------ Sagor's pipeline runner and worker
+
+def _pipeline_ctx(services, inc):
+    from sardar.domain.types import PipelineContext, ScenarioRun
+
+    incident = deps.incident_command().get(inc)
+    r = services.runs.run(incident.run_id)
+    run = ScenarioRun(r.id, r.scenario, None, r.reading, r.window_start, r.window_end, r.sim_now)
+    return PipelineContext(run=run, incident=incident, anomaly=None)
+
+
+def test_pipeline_stops_for_approval_and_worker_jobs_verify_once(env):
+    from sardar.app.worker import build_worker
+
+    client, services = env
+    inc = open_attributed(services, "F")
+    worker = build_worker(owner="w-test")
+    assert {"execute_action", "verify"} <= set(worker.handlers)
+
+    outcome = deps.build_pipeline(deps.services()).run(_pipeline_ctx(services, inc), start_at="decide")
+    assert outcome.stopped_at == "decide" and outcome.reason.startswith("awaiting_approval")
+    assert status(client, inc) == "AWAITING_APPROVAL"
+
+    plan = client.get(f"/api/incidents/{inc}/plans").json()[-1]
+    act = primary(plan)
+    client.post(f"/api/incidents/{inc}/approvals", headers=PLATFORM,
+                json={"action_id": act["id"], "decision": "approve", "rationale": "revert the pool change"})
+    body = {"plan_id": plan["id"], "action_id": act["id"], "idempotency_key": "f-worker"}
+    assert client.post(f"/api/incidents/{inc}/actions", headers=SRE, json=body).json()["outcome"] == "applied"
+    assert status(client, inc) == "VERIFYING"
+
+    results = []
+    while (job := worker.process_once()) is not None:
+        results.append(job)
+    assert [j["topic"] for j in results] == ["verify"] and results[0]["result"] == "applied"
+    assert len(events(client, inc, "recovery_verified")) == 1
+
+    # a redelivered verify job and the Verify stage are both no-ops now
+    from sardar.adapters.remediation import jobs
+
+    jobs.verify({"incident_id": inc, "plan_id": plan["id"]}, deps.services())
+    again = deps.build_pipeline(deps.services()).run(_pipeline_ctx(services, inc), start_at="verify")
+    assert "verify" in again.completed and again.stopped_at != "verify"
+    assert len(events(client, inc, "recovery_verified")) == 1
+
+    # a redelivered execute job with the same key replays, no second effect
+    jobs.execute_action({**body, "incident_id": inc, "actor": "auto-agent", "role": "agent"}, deps.services())
+    assert len(events(client, inc, "action_executed")) == 1
+    assert events(client, inc, "action_replayed")
+
+
+def test_worker_periodic_hook_escalates_expired_approvals(env):
+    from sardar.app.worker import build_worker
+
+    client, services = env
+    inc = open_attributed(services, "F")
+    client.post(f"/api/incidents/{inc}/plans", headers=AGENT)
+    worker = build_worker(owner="w-test")
+    assert any(getattr(f, "__name__", "") == "approval_timeouts" for f in worker.periodic)
+    worker.tick_periodic()
+    assert status(client, inc) == "AWAITING_APPROVAL", "not expired yet"

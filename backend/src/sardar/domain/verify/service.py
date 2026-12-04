@@ -52,6 +52,12 @@ class VerifyService:
         self.r = remediation
         self.probe = probe
 
+    @staticmethod
+    def due(incident: Any) -> bool:
+        """VERIFYING and not yet recovered: a redelivered verify job or a second caller is a no-op."""
+        v = incident.verification
+        return incident.status is Status.VERIFYING and not (v is not None and v.recovered)
+
     def verify(self, incident_id: str, actor: str = "auto-agent", role: str = "agent") -> dict:
         command, config = self.r.command, self.r.config
         incident = command.get(incident_id)

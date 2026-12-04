@@ -1,0 +1,59 @@
+"""Worker jobs and pipeline wiring for remediation (CONTRACTS §4 "Worker job"). Owner: Ebratul.
+
+Sagor's worker imports this module (deps.JOB_MODULES) and picks up:
+  execute_action  {incident_id, plan_id, action_id, idempotency_key, actor?, role?}
+                  the automatic step after an all-allow plan; the key makes a redelivered job a replay
+  verify          {incident_id, plan_id}
+                  runs only while the incident is VERIFYING and not yet recovered, so a redelivered job
+                  (or the Verify stage having already run) is a no-op, not a dead letter
+  PERIODIC        approval timeouts -> escalate (never auto-approve)
+
+`wire(services)` builds RemediationService + VerifyService once per database from Sagor's Services
+bundle (store, command, clock, run_catalog). The API routers use the same function, and importing
+this module registers it with the Decide/Remediate/Verify stages (the domain cannot import adapters).
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from sardar.adapters.remediation.factory import Services as Remediation
+from sardar.adapters.remediation.factory import build, fixtures_root
+from sardar.adapters.remediation.fixture_feed import FixtureRunLookup
+from sardar.domain.remediation import stage as remediation_stage
+
+_wired: dict[str, Remediation] = {}
+
+
+def wire(services: Any) -> Remediation:
+    from sardar.app.config import load_yaml, settings  # lazy: app imports this module
+
+    s = settings()
+    key = str(s.db_path)
+    if key not in _wired:
+        _wired[key] = build(
+            db_path=s.db_path, fixtures=fixtures_root(s.fixtures_dir, s.repo_root), safety_raw=load_yaml("safety"),
+            slo_raw=load_yaml("slo"), command=services.command, store=services.store, clock=services.clock,
+            runs=FixtureRunLookup(s.db_path, catalog=getattr(services, "run_catalog", None)),
+        )
+    return _wired[key]
+
+
+def execute_action(payload: dict, services: Any) -> None:
+    wire(services).remediation.handle_execute_job(payload)
+
+
+def verify(payload: dict, services: Any) -> None:
+    w = wire(services)
+    incident = w.remediation.command.get(payload["incident_id"])
+    if w.verify.due(incident):
+        w.verify.verify(incident.id)
+
+
+def approval_timeouts(services: Any) -> None:
+    wire(services).remediation.check_timeouts()
+
+
+JOB_HANDLERS = {"execute_action": execute_action, "verify": verify}
+PERIODIC = [approval_timeouts]
+
+remediation_stage.register_wiring(wire)

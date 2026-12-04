@@ -14,9 +14,9 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Header
 from pydantic import BaseModel, Field
 
-from sardar.adapters.remediation.factory import Services, build, fixtures_root
+from sardar.adapters.remediation.factory import Services
+from sardar.adapters.remediation.jobs import wire
 from sardar.app import deps
-from sardar.app.config import load_yaml, settings
 from sardar.domain.errors import DegradedReadOnly
 
 router = APIRouter(tags=["plans"])
@@ -24,18 +24,9 @@ router = APIRouter(tags=["plans"])
 Role = Annotated[str, Header(alias="X-Role")]
 Actor = Annotated[str, Header(alias="X-Actor")]
 
-_services: dict[str, Services] = {}
-
-
 def remediation() -> Services:
-    s = settings()
-    key = str(s.db_path)
-    if key not in _services:
-        _services[key] = build(
-            db_path=s.db_path, fixtures=fixtures_root(s.fixtures_dir, s.repo_root), safety_raw=load_yaml("safety"),
-            slo_raw=load_yaml("slo"), command=deps.incident_command(), store=deps.store(), clock=deps.clock(),
-        )
-    return _services[key]
+    """Same wiring as the worker's jobs (one RemediationService per database)."""
+    return wire(deps.services())
 
 
 def require_writable() -> None:
