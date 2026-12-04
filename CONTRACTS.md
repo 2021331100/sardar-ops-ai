@@ -306,7 +306,7 @@ class RunCatalog(Protocol):      # Milon implement করবে (scenario_runs);
 - Drill: `make kill-worker`, `make kill-8001`, `make chaos-db-lock`, `make test-chaos`। Test-এর জন্য বাড়তি job module: `adapters.yaml` → `worker.job_modules: [...]`।
 
 ### নিজের observability (R13, §14B) — সবার জন্য
-- **Span:** `from sardar.app.telemetry import span` → `with span("tool.query_metrics", incident_id=..., run_id=...):`। নাম: `stage.<name>` (runner দেয়), `job.<topic>` (worker দেয়), `tool.<name>`, `llm.<call>` (Omi: প্রতিটা LLM call, model ও token attribute সহ), `saga.<step>` (Ebratul)। সব process-এর span `spans` টেবিলে যায়, `/platform`-এ দেখা যায়; `OTEL_EXPORTER_OTLP_ENDPOINT` থাকলে collector-এও।
+- **Span:** `from sardar.app.telemetry import span` → `with span("tool.query_metrics", incident_id=..., run_id=...):`। নাম: `stage.<name>` (runner দেয়), `job.<topic>` (worker দেয়), `tool.<name>`, `llm.<call>` (Omi: প্রতিটা LLM call, model ও token attribute সহ), `saga.<step>` (Ebratul)। সব process-এর span `platform_spans` টেবিলে যায় (`spans` নামটা Omi-র evidence টেবিল), `/platform`-এ দেখা যায়; `OTEL_EXPORTER_OTLP_ENDPOINT` থাকলে collector-এও।
 - **Log:** `from sardar.app.telemetry import log` → `log.info(...)`। JSON line, trace_id/span_id সহ। `print` নয়।
 - **Alert ৩ (controller revert):** self-heal controller platform action revert করলে Ebratul `action_failed` বা `saga_compensated` record করবে payload-এ `reason: "controller_revert"`, `action_id`, `controller` দিয়ে। এটুকুই alert-এর জন্য যথেষ্ট।
 - **Alert ১ (page burn):** Milon-এর `indicator_computed` (SliReport.page) থেকে নিজে থেকে আসে; আলাদা কিছু লাগবে না।
@@ -406,7 +406,7 @@ Role header: `X-Role: sre | platform | service_owner | manager | agent`, `X-Acto
 |---|---|---|
 | `events(seq PK autoincrement, id, entity_id, entity_type, type, actor, role, ts, payload_json, correlation_id)` | Sagor | append-only |
 | `outbox(id, event_id, topic, payload_json, created_at, dispatched_at, attempts)` | Sagor | |
-| `incidents_view`, `counters`, `heartbeats`, `alerts`, `api_requests`, `spans` | Sagor | projection / platform (heartbeat component: `worker`, `api:<instance>`) |
+| `incidents_view`, `counters`, `heartbeats`, `alerts`, `api_requests`, `platform_spans` | Sagor | projection / platform (heartbeat component: `worker`, `api:<instance>`) |
 | `scenario_runs`, `request_observations`, `metric_samples`, `counters_72h` | Milon | `run_id` index |
 | `slo_config_versions` | Milon | |
 | `log_lines`, `spans`, `change_events`, `trajectories`, `corrections`, `calibration_runs` | Omi | |
