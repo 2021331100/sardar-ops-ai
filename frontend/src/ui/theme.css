@@ -37,6 +37,19 @@
   --color-ok-soft: var(--ok-soft);
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
+  --color-surface-3: var(--surface-3);
+  --color-accent-border: var(--accent-border);
+  --color-nav-bg: var(--nav-bg);
+  --color-nav-surface: var(--nav-surface);
+  --color-nav-border: var(--nav-border);
+  --color-nav-text: var(--nav-text);
+  --color-nav-text-strong: var(--nav-text-strong);
+  --color-nav-accent: var(--nav-accent);
+  --color-sev1-border: var(--sev1-border);
+  --color-sev2-border: var(--sev2-border);
+  --color-sev3-border: var(--sev3-border);
+  --color-ok-border: var(--ok-border);
+  --color-info-border: var(--info-border);
 
   --font-*: initial;
   --font-sans: var(--ui-font-sans);
@@ -59,6 +72,8 @@
   --radius-full: 9999px;
 
   --shadow-*: initial;
+  --shadow-control: var(--ui-shadow-control);
+  --shadow-panel: var(--ui-shadow-panel);
   --shadow-dialog: var(--ui-shadow-dialog);
 
   --drop-shadow-*: initial;

@@ -18,15 +18,15 @@ import { Panel, Table, SeverityBadge, StatusBadge, Timestamp, Button } from "../
 |---|---|
 | `Button` | `variant`: primary · secondary · danger · ghost; `size`: sm · md; `icon` (lucide); `loading`; `disabledReason` (বাটন বন্ধ + hover/focus-এ কারণ) |
 | `IconButton` | শুধু icon; `label` বাধ্যতামূলক (aria-label + tooltip) |
-| `Badge` | `tone`: neutral · accent · sev1 · sev2 · sev3 · ok · info; `variant`: soft · solid · outline |
+| `Badge` | `tone`: neutral · accent · sev1 · sev2 · sev3 · ok · info; `variant`: soft (tinted + edge) · solid · outline · dot (tinted + dot, status-এর জন্য) |
 | `SeverityBadge` | `SEV-1` · `SEV-2` · `SEV-3` · `UNATTRIBUTED` (অচেনা মান হুবহু দেখায়, বদলায় না) |
 | `StatusBadge` | §9-এর ১০টা status, sentence case লেবেল, hover-এ আসল enum |
 | `SafetyBadge` | `idempotencyClass` + `reversible` (✓/✗) + `note` (reversibility_note) |
 | `AutonomyBadge`, `ApprovalBadge` | L0–L3; not_required · pending · approved · rejected · timed_out |
 | `Table` | `columns` (`numeric` → ডানে + tabular-nums, `sortValue` → sortable, `mono`), `rowKey`, `onRowClick`, `empty`, `maxHeight` (sticky header), `renderExpanded` (row-এর নিচে detail, যেমন guard chain), `selectedKey` |
-| `Panel` | `title`, `description`, `actions`, `flush` (ভেতরে Table হলে) |
+| `Panel` | `title`, `description`, `actions`, `flush` (ভেতরে Table হলে), `tone` (ওপরে ৩px রঙের দাগ, শুধু অর্থ থাকলে: refusal/firing হলে sev1, recovered হলে ok, মানুষের কাজ লাগলে accent) |
 | `KeyValue` | `items: {label, value, mono?, hint?}[]`; খালি মান `—` |
-| `Stat` | ছোট সংখ্যা: `label`, `value`, `unit`, `delta` + `deltaTone`, `hint`। বড় KPI card নয় |
+| `Stat` | সংখ্যা (২০px পর্যন্ত): `label`, `value`, `unit`, `delta` + `deltaTone`, `tone` (অবস্থাটাই মূল কথা হলে সংখ্যার রঙ: breach হলে sev1, target-এর ভেতরে হলে ok), `hint`। বড় KPI card নয় |
 | `Tabs` | `tabs: {id, label, count?, content}[]`; `syncHash` দিলে `#plan` URL-এ থাকে (পাতায় একটাই top-level tab set-এ দাও) |
 | `Banner` | `tone`: info · warning · danger · degraded (read-only mode, AI down) |
 | `Timeline` | history: `{id, ts, actor, role, type, note, before, after, tone}`; `now` = sim clock |
@@ -48,11 +48,12 @@ Helper: `formatBst`, `formatBstTime`, `formatUtc`, `formatRelative(value, now)`,
 
 | ধরন | Class |
 |---|---|
-| রং | `bg`, `surface`, `surface-2`, `border`, `border-strong`, `overlay`, `text`, `text-2`, `text-3`, `on-accent`, `accent`, `accent-hover`, `accent-soft`, `sev1`, `sev1-hover`, `sev1-soft`, `sev2(-soft)`, `sev3(-soft)`, `ok(-soft)`, `info(-soft)` → যেমন `bg-surface`, `text-text-2`, `border-border` |
+| রং | `bg`, `surface`, `surface-2`, `surface-3`, `border`, `border-strong`, `overlay`, `text`, `text-2`, `text-3`, `on-accent`, `accent`, `accent-hover`, `accent-soft`, `accent-border`, `sev1`, `sev1-hover`, প্রতিটা অর্থের রঙ তিন মাত্রায়: `sev1/sev2/sev3/ok/info` + `-soft` (tinted পটভূমি) + `-border` (tinted কিনারা) → যেমন `bg-surface`, `text-text-2`, `border-sev1-border` |
+| Navigation rail | `nav-bg`, `nav-surface`, `nav-border`, `nav-text`, `nav-text-strong`, `nav-accent` (গাঢ় tea রঙের বাম rail, শুধু app shell-এর জন্য) |
 | Font size | `text-sm` 12/16 · `text-base` 13/20 · `text-md` 15/22 (section title) · `text-lg` 20/28 (page title) |
 | Font | `font-sans` (IBM Plex Sans) · `font-mono` (IBM Plex Mono) |
 | Radius | `rounded-sm` 4px (input, badge, button) · `rounded-md` 6px (panel, dialog) · `rounded-full` |
-| Shadow | শুধু `shadow-dialog` |
+| Shadow | শুধু hairline: `shadow-control` (button), `shadow-panel` (Panel), আর `shadow-dialog`। Glow বা blur নেই |
 | Spacing | Tailwind-এর 4px scale (`p-1` = 4px, `gap-3` = 12px …) |
 
 Tailwind-এর default palette, `rounded-lg/xl/2xl`, `shadow-sm/md/lg`, `text-xs/xl/2xl…` **তৈরিই হয় না**। ব্যবহার করলে কিছু হবে না।

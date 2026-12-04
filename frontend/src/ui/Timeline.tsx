@@ -53,7 +53,7 @@ export function Timeline({ items, now, empty, className }: TimelineProps) {
           <div className="relative flex justify-center" aria-hidden>
             {i < items.length - 1 && <span className="absolute top-4 bottom-0 w-px bg-border" />}
             {i > 0 && <span className="absolute top-0 h-3 w-px bg-border" />}
-            <span className={cx("relative mt-3 h-2 w-2 rounded-full", marker[item.tone ?? "neutral"])} />
+            <span className={cx("relative mt-2.5 h-2.5 w-2.5 rounded-full ring-2 ring-surface", marker[item.tone ?? "neutral"])} />
           </div>
           <div className="min-w-0 py-2">
             <div className="flex flex-wrap items-baseline gap-x-2">

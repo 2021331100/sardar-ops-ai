@@ -7,8 +7,11 @@ export type Tone = "neutral" | "accent" | "sev1" | "sev2" | "sev3" | "ok" | "inf
 export interface BadgeProps {
   children: ReactNode;
   tone?: Tone;
-  /** soft = tinted background (default); solid = filled; outline = neutral pill with a coloured dot. */
-  variant?: "soft" | "solid" | "outline";
+  /**
+   * soft = tinted background with a tinted edge (default); solid = filled; outline = neutral pill with a
+   * coloured dot; dot = tinted background with a coloured dot (states: the colour and the word together).
+   */
+  variant?: "soft" | "solid" | "outline" | "dot";
   mono?: boolean;
   title?: string;
   className?: string;
@@ -16,12 +19,12 @@ export interface BadgeProps {
 
 const soft: Record<Tone, string> = {
   neutral: "border-border bg-surface-2 text-text-2",
-  accent: "border-transparent bg-accent-soft text-accent",
-  sev1: "border-transparent bg-sev1-soft text-sev1",
-  sev2: "border-transparent bg-sev2-soft text-sev2",
-  sev3: "border-transparent bg-sev3-soft text-sev3",
-  ok: "border-transparent bg-ok-soft text-ok",
-  info: "border-transparent bg-info-soft text-info",
+  accent: "border-accent-border bg-accent-soft text-accent",
+  sev1: "border-sev1-border bg-sev1-soft text-sev1",
+  sev2: "border-sev2-border bg-sev2-soft text-sev2",
+  sev3: "border-sev3-border bg-sev3-soft text-sev3",
+  ok: "border-ok-border bg-ok-soft text-ok",
+  info: "border-info-border bg-info-soft text-info",
 };
 
 const solid: Record<Tone, string> = {
@@ -49,15 +52,17 @@ export function Badge({ children, tone = "neutral", variant = "soft", mono, titl
     <span
       title={title}
       className={cx(
-        "inline-flex h-5 items-center gap-1.5 whitespace-nowrap rounded-sm border px-1.5 text-sm font-medium",
+        "inline-flex h-5 items-center gap-1.5 whitespace-nowrap rounded-sm border px-1.5 text-sm font-medium leading-none",
         mono && "font-mono",
-        variant === "soft" && soft[tone],
+        (variant === "soft" || variant === "dot") && soft[tone],
         variant === "solid" && solid[tone],
         variant === "outline" && "border-border bg-surface text-text",
         className,
       )}
     >
-      {variant === "outline" && <span aria-hidden className={cx("h-1.5 w-1.5 shrink-0 rounded-full", dot[tone])} />}
+      {(variant === "outline" || variant === "dot") && (
+        <span aria-hidden className={cx("h-1.5 w-1.5 shrink-0 rounded-full", dot[tone])} />
+      )}
       {children}
     </span>
   );
@@ -120,7 +125,7 @@ const statusStyle: Record<StatusValue, { tone: Tone; label: string }> = {
 export function StatusBadge({ status, className }: { status: StatusValue | string; className?: string }) {
   const style = statusStyle[status as StatusValue] ?? { tone: "neutral" as Tone, label: status };
   return (
-    <Badge tone={style.tone} variant="outline" title={status} className={className}>
+    <Badge tone={style.tone} variant="dot" title={status} className={className}>
       {style.label}
     </Badge>
   );
@@ -149,7 +154,7 @@ export function SafetyBadge({ idempotencyClass, reversible, note, className }: S
   const content = (
     <span className={cx("inline-flex items-center gap-1", className)}>
       <Badge tone={style.tone}>{style.label}</Badge>
-      <Badge tone={reversible ? "ok" : "sev1"} variant="outline" title={reversible ? "Reversible" : "Not reversible"}>
+      <Badge tone={reversible ? "ok" : "sev1"} variant="dot" title={reversible ? "Reversible" : "Not reversible"}>
         {reversible ? "Reversible ✓" : "Reversible ✗"}
       </Badge>
     </span>

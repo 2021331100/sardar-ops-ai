@@ -28,10 +28,16 @@ const sizes: Record<ButtonSize, string> = {
 };
 
 const variants: Record<ButtonVariant, { idle: string; hover: string }> = {
-  primary: { idle: "border-accent bg-accent text-on-accent", hover: "hover:border-accent-hover hover:bg-accent-hover" },
-  secondary: { idle: "border-border-strong bg-surface text-text", hover: "hover:bg-surface-2" },
-  danger: { idle: "border-sev1 bg-sev1 text-on-accent", hover: "hover:border-sev1-hover hover:bg-sev1-hover" },
-  ghost: { idle: "border-transparent bg-transparent text-text-2", hover: "hover:bg-surface-2 hover:text-text" },
+  primary: {
+    idle: "border-accent-hover bg-accent text-on-accent shadow-control",
+    hover: "hover:border-accent-hover hover:bg-accent-hover",
+  },
+  secondary: {
+    idle: "border-border-strong bg-surface text-text shadow-control",
+    hover: "hover:border-text-3 hover:bg-surface-2",
+  },
+  danger: { idle: "border-sev1-hover bg-sev1 text-on-accent shadow-control", hover: "hover:border-sev1-hover hover:bg-sev1-hover" },
+  ghost: { idle: "border-transparent bg-transparent text-text-2", hover: "hover:bg-surface-3 hover:text-text" },
 };
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
