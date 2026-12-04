@@ -95,7 +95,13 @@ def budgets() -> dict:
             "config_version": sli.config_version if sli else None,
         })
     rows.sort(key=lambda r: -(r["budget_consumed"] or 0))
-    by_service: dict[str, float] = {}
+    # Each replay has its own 30-day budget, so totals are per (service, run_id), never across runs.
+    groups: dict[tuple[str, str], dict] = {}
     for r in rows:
-        by_service[r["service"]] = by_service.get(r["service"], 0.0) + (r["budget_consumed"] or 0.0)
-    return {"incidents": rows, "by_service": by_service}
+        g = groups.setdefault((r["service"], r["run_id"]), {
+            "service": r["service"], "run_id": r["run_id"], "budget_consumed": 0.0, "budget_total": r["budget_total"]})
+        g["budget_consumed"] += r["budget_consumed"] or 0.0
+        g["budget_total"] = g["budget_total"] or r["budget_total"]
+    by_run = [g | {"share_of_budget": g["budget_consumed"] / g["budget_total"] if g["budget_total"] else None}
+              for g in groups.values()]
+    return {"incidents": rows, "by_run": by_run}

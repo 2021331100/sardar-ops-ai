@@ -212,7 +212,8 @@ export interface BudgetsDoc {
     share_of_budget: number | null;
     config_version: string | null;
   }[];
-  by_service: Record<string, number>;
+  /** One row per (service, run_id): each replay has its own 30-day budget, so rows are not cumulative. */
+  by_run: { service: string; run_id: string; budget_consumed: number; budget_total: number | null; share_of_budget: number | null }[];
 }
 
 export interface ScenarioRow {
