@@ -90,12 +90,76 @@ export interface ActionResultDoc {
 }
 
 export interface ActionOutcome {
-  outcome: "applied" | "replayed" | "dry_run" | "failed";
-  result?: ActionResultDoc | null;
+  outcome: "applied" | "replayed" | "dry_run" | "failed" | "pr_opened" | "waiting_sync";
+  result?: (ActionResultDoc & { diff?: string; saga_id?: string; merge_sha?: string }) | null;
   original?: ActionResultDoc | null;
   original_event_id?: string;
   message?: string;
   gate?: GateResult;
+  saga?: Saga | null;
+  next?: string;
+}
+
+// ---------------------------------------------------------------- Git saga (R11)
+
+export type SagaStepName = "safety_chain" | "open_pr" | "ci" | "approval" | "merge" | "sync" | "verify";
+export type SagaStepStatus = "pending" | "running" | "waiting" | "done" | "failed" | "compensated";
+export type SagaStatus = "running" | "waiting_approval" | "waiting_sync" | "verifying" | "done" | "verify_failed" | "compensated";
+
+export interface SagaStep {
+  name: SagaStepName;
+  status: SagaStepStatus;
+  detail: Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  at: string | null;
+}
+
+export interface CiCheck {
+  name: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface PullRequest {
+  branch: string;
+  base: string;
+  head: string;
+  diff: string;
+  path: string;
+  title: string;
+  state: "open" | "merged" | "closed";
+  merge_sha?: string;
+}
+
+export interface Compensation {
+  step: string;
+  compensation: "resync" | "revert_merge" | "close_pr";
+  ok: boolean;
+  detail?: Record<string, unknown>;
+  error?: string;
+}
+
+export interface GitCommit {
+  sha: string;
+  short: string;
+  author: string;
+  date: string;
+  subject: string;
+  merge: boolean;
+}
+
+export interface Saga {
+  id: string;
+  incident_id: string;
+  plan_id: string;
+  action_id: string;
+  run_id: string;
+  status: SagaStatus;
+  pr: PullRequest | null;
+  checks: CiCheck[];
+  compensations: Compensation[];
+  steps: SagaStep[];
+  reason?: string;
+  git_log?: GitCommit[];
 }
 
 export interface VerificationDoc {
@@ -189,6 +253,8 @@ export interface ControlsView {
   };
   roles: { approvers: string[]; autonomy: string[] };
   agent_budgets: Record<string, number>;
+  /** adapters.yaml ports.remediation: roll back in the cluster, or go through a revert PR (R11). */
+  remediation_mode: "simulated" | "git_pr" | string;
 }
 
 export const keys = {
@@ -196,7 +262,9 @@ export const keys = {
   plans: (id: string) => ["plans", id] as const,
   verification: (id: string) => ["verification", id] as const,
   history: (id: string) => ["history", id] as const,
+  sagas: (id: string) => ["sagas", id] as const,
   approvals: ["approvals", "pending"] as const,
+  notifications: ["notifications"] as const,
   controls: ["controls"] as const,
 };
 
@@ -212,11 +280,41 @@ export const useVerifications = (id: string) =>
     queryFn: () => api.get<VerificationRecord[]>(`/incidents/${id}/verification`),
   });
 
+export const useSagas = (id: string) =>
+  useQuery({ queryKey: keys.sagas(id), queryFn: () => api.get<Saga[]>(`/incidents/${id}/sagas`) });
+
 export const useHistory = (id: string) =>
   useQuery({ queryKey: keys.history(id), queryFn: () => api.get<HistoryEvent[]>(`/history/${id}`) });
 
 export const usePendingApprovals = () =>
   useQuery({ queryKey: keys.approvals, queryFn: () => api.get<PendingApproval[]>("/approvals?state=pending") });
+
+export interface Notice {
+  id: number;
+  event_id: string;
+  incident_id: string | null;
+  type: string;
+  level: "action" | "warning" | "info";
+  title: string;
+  body: string;
+  actor: string;
+  at: string;
+  link: string | null;
+  read_at: string | null;
+  read_by: string | null;
+}
+
+export interface Inbox {
+  items: Notice[];
+  unread: { total: number; action?: number; warning?: number; info?: number };
+  mode: string;
+}
+
+export const useNotifications = (unread = false) =>
+  useQuery({
+    queryKey: [...keys.notifications, unread],
+    queryFn: () => api.get<Inbox>(`/notifications?limit=30${unread ? "&unread=true" : ""}`),
+  });
 
 export const useControls = () =>
   useQuery({ queryKey: keys.controls, queryFn: () => api.get<ControlsView>("/controls/autonomy") });
@@ -228,11 +326,12 @@ export function useWrite<TVars, TOut>(fn: (vars: TVars) => Promise<TOut>, incide
     mutationFn: fn,
     onSettled: () => {
       if (incidentId) {
-        for (const k of [keys.incident, keys.plans, keys.verification, keys.history]) {
+        for (const k of [keys.incident, keys.plans, keys.verification, keys.history, keys.sagas]) {
           qc.invalidateQueries({ queryKey: k(incidentId) });
         }
       }
       qc.invalidateQueries({ queryKey: keys.approvals });
+      qc.invalidateQueries({ queryKey: keys.notifications });
       qc.invalidateQueries({ queryKey: keys.controls });
     },
   });

@@ -1,7 +1,7 @@
 // Owner: Milon. /scenarios: the fixture index (Part I, Part II, variants), reading and seed,
 // Replay, and run history. A replay only loads data; an incident opens if Observe finds one.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../../api/client";
 import { Badge, Banner, Button, Field, Input, Panel, Select, Skeleton, Table, Timestamp } from "../../ui";
@@ -12,7 +12,14 @@ export default function ScenariosPage() {
   const [seedText, setSeedText] = useState("");
   const seed = seedText.trim() === "" ? undefined : Number(seedText);
   const seedValid = seed === undefined || (Number.isInteger(seed) && seed >= 0);
-  const scenarios = useScenarios(seedValid ? seed : undefined);
+  // the list follows the seed only after typing stops, so "123" is one request, not three
+  const [listSeed, setListSeed] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    const t = setTimeout(() => setListSeed(seedValid ? seed : undefined), 400);
+    return () => clearTimeout(t);
+  }, [seed, seedValid]);
+  const scenarios = useScenarios(listSeed);
+  const seedPending = listSeed !== undefined && scenarios.data !== undefined && scenarios.data.some((r) => !r.seed_ready);
   const runs = useRuns();
   const qc = useQueryClient();
   const [last, setLast] = useState<RunSummary | null>(null);
@@ -51,6 +58,11 @@ export default function ScenariosPage() {
       </div>
 
       {err && <Banner tone="danger" title={err.message}>{err.detail}</Banner>}
+      {seedPending && (
+        <Banner tone="info" title={`Seed ${listSeed} is not generated yet`}>
+          The list shows the shipped fixture index. The first replay with this seed generates the whole set, which can take a few minutes.
+        </Banner>
+      )}
       {last && (
         <Banner tone="info" title={`${last.id} loaded from scenario ${last.scenario}`}>
           The pipeline job is queued. An incident opens only if the Observe stage finds an anomaly.

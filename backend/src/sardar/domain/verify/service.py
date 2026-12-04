@@ -17,6 +17,7 @@ from typing import Any
 from sardar.domain.codec import to_jsonable
 from sardar.domain.errors import ForbiddenRole, InvalidTransition, ValidationFailed, VerificationMissing
 from sardar.domain.events import EventType as E
+from sardar.domain.remediation.drift import DIRECT_KINDS
 from sardar.domain.remediation.ports import TelemetryProbe
 from sardar.domain.remediation.service import HUMAN_ROLES, RemediationService, plan_signature
 from sardar.domain.types import Status, Verification
@@ -28,12 +29,32 @@ def _applied(service: RemediationService, incident_id: str) -> list[dict]:
             and (k.result or {}).get("kind") not in ("escalate", "ask_operator")]
 
 
+def out_of_band_write(applied: list[dict]) -> bool:
+    """Whether a reconciler would fight what is live: only a direct roll_back of Git-owned config counts,
+    and only if no merged revert PR (a Git sync) came after it. load_shed, circuit breakers, retries and the
+    other mesh settings act on objects no GitOps controller owns, and a revert PR is applied by the
+    controller itself."""
+    last_git = max((i for i, r in enumerate(applied) if r.get("kind") == "open_revert_pr"), default=-1)
+    return any(r.get("kind") in DIRECT_KINDS and (r.get("args") or {}).get("via", "apply") == "apply"
+               for r in applied[last_git + 1:])
+
+
 def cause_check(cluster: Any, applied: list[dict]) -> tuple[bool, str]:
-    rollbacks = [r for r in applied if r.get("kind") == "roll_back"]
-    if not rollbacks:
+    rollbacks = [r for r in applied if r.get("kind") in ("roll_back", "open_revert_pr")]
+    # Load shedding answers a cause that an earlier revert already removed: check that field instead.
+    removed_earlier = [(r.get("args") or {}).get("cause") or {} for r in applied if r.get("kind") == "load_shed"]
+    removed_earlier = [c for c in removed_earlier if c.get("object_ref") and c.get("field")]
+    if not rollbacks and not removed_earlier:
         return False, "no executed step restores the changed field; the cause is still in place"
     notes = []
     ok = True
+    for c in removed_earlier:
+        live = cluster.current(c["object_ref"], c["field"])
+        good = str(live) == str(c.get("restored_value")) and str(live) != str(c.get("bad_value"))
+        ok = ok and good
+        by = f" by {c['reverted_by']}" if c.get("reverted_by") else ""
+        notes.append(f"{c['object_ref']} {c['field']} is {live} "
+                     f"({'removed earlier' + by if good else 'still at the bad value ' + str(c.get('bad_value'))})")
     for r in rollbacks:
         args = r.get("args") or {}
         fields = args.get("fields") or [{"field": args.get("field"), "from_value": args.get("from_value"),
@@ -76,8 +97,15 @@ class VerifyService:
         budget_rate = 1.0 - self.probe.objective(incident.service)
         threshold = budget_rate * config.symptom_max_burn
         load_shed = any(r.get("kind") == "load_shed" for r in applied)
-        out_of_band = any((r.get("args") or {}).get("via", "apply") == "apply" for r in applied)
-        windows = [self.probe.window(snapshot.run, cluster, i, snapshot.run.sim_now, out_of_band, load_shed)
+        out_of_band = out_of_band_write(applied)
+        restored = [((r.get("args") or {}).get("object_ref"), f["field"], f["to_value"])
+                    for r in applied if r.get("kind") in ("roll_back", "open_revert_pr")
+                    for f in ((r.get("args") or {}).get("fields") or [])]
+        restored += [(c.get("object_ref"), c.get("field"), c.get("restored_value"))
+                     for r in applied if r.get("kind") == "load_shed"
+                     for c in [(r.get("args") or {}).get("cause") or {}] if c.get("field")]
+        windows = [self.probe.window(snapshot.run, cluster, i, snapshot.run.sim_now, out_of_band, load_shed,
+                                     fields=restored)
                    for i in range(1, max(1, config.hold_windows) + 1)]
         seconds = sum(w["seconds"] for w in windows) or 1
         pooled = sum(w["error_rate_after"] * w["seconds"] for w in windows) / seconds
@@ -102,6 +130,8 @@ class VerifyService:
         payload = {"verification": to_jsonable(verification), "plan_id": stored.plan.id,
                    "plan_signature": signature, "threshold": threshold, "error_rate": pooled, "burn": burn,
                    "windows": [{k: v for k, v in w.items() if k != "observations"} for w in windows]}
+        if applied[-1].get("kind") == "open_revert_pr":
+            self.r.saga_verified(applied[-1]["action_id"], recovered, note, actor, role)
         if recovered:
             command.record(incident_id, E.RECOVERY_VERIFIED, actor, role, payload)
             return {"verification": to_jsonable(verification), "next": "close", "windows": payload["windows"]}

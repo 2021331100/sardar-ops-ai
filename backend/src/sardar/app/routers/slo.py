@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from sardar.adapters.ingest.observe_store import ObserveStore
 from sardar.adapters.ingest.replay import active_slo_config, observe_config
+from sardar.adapters.metrics.factory import SelectedObserveSource
 from sardar.app.config import settings
 from sardar.app.deps import incident_command, store
 from sardar.domain.codec import to_jsonable
@@ -30,7 +31,7 @@ from sardar.domain.slo.counters import scan_counters
 from sardar.domain.slo.export import openslo, prometheus_rules
 from sardar.domain.slo.longrun import LongEvaluator, LongSliResult
 from sardar.domain.slo.stage import Observation, ObserveConfig, observe_window, parse_observe_config
-from sardar.domain.types import Status
+from sardar.domain.types import Severity, Status
 
 router = APIRouter(tags=["slo"])
 
@@ -47,6 +48,11 @@ def _observe_for(path: str) -> ObserveStore:
 
 def observe_store() -> ObserveStore:
     return _observe_for(str(settings().db_path))
+
+
+def metrics_source() -> SelectedObserveSource:
+    """What evaluations read: facts and requests from the store, series from ports.metrics."""
+    return SelectedObserveSource(observe_store())
 
 
 def require_writable() -> None:
@@ -75,9 +81,10 @@ def latest_run(part: str | None = None) -> dict[str, Any] | None:
     return None
 
 
-def evaluate_run(run_doc: dict[str, Any], cfg: ObserveConfig) -> list[Observation]:
-    obs = observe_store()
-    run = obs.scenario_run(run_doc)
+def evaluate_run(run_doc: dict[str, Any], cfg: ObserveConfig,
+                 source: SelectedObserveSource | None = None) -> list[Observation]:
+    obs = source or metrics_source()
+    run = ObserveStore.scenario_run(run_doc)
     facts = obs.run_facts(run.id) or {}
     return observe_window(obs, run.id, run.window_start, run.window_end, run.sim_now, cfg, facts)
 
@@ -126,8 +133,9 @@ def _long_result_doc(r: LongSliResult) -> dict[str, Any]:
     }
 
 
-def long_window_doc(run_id: str, cfg: ObserveConfig) -> dict[str, Any] | None:
-    data = observe_store().counters(run_id)
+def long_window_doc(run_id: str, cfg: ObserveConfig,
+                    source: SelectedObserveSource | None = None) -> dict[str, Any] | None:
+    data = (source or metrics_source()).counters(run_id)
     if data is None:
         return None
     timeline, series = data
@@ -284,11 +292,19 @@ def put_config(body: SloConfigPatch, x_role: Role, x_actor: Actor) -> dict:
                         "metric_sli": to_jsonable(o.metric_sli) if o.metric_sli else None,
                         "paths_agree": o.evaluation.paths_agree, "warnings": list(o.evaluation.warnings),
                         "reason": f"recomputed after SLO config {version}: {body.reason}"})
-            new_sev = o.impact.severity.value if o.impact else None
-            if new_sev and new_sev != inc.severity.value:
-                cmd.record(inc.id, EventType.SEVERITY_CHANGED, x_actor, x_role,
-                           {"from": inc.severity.value, "to": new_sev, "reason": o.impact.severity_reason,
-                            "impact": to_jsonable(o.impact)})
+            if o.impact is not None:
+                new_sev, why = o.impact.severity.value, o.impact.severity_reason
+            else:
+                # the new config leaves no measured impact: SEV-3 (anomaly, no user-visible impact),
+                # so a stale SEV-1 stops driving paging and approvals; the incident stays for review
+                new_sev = Severity.SEV_3.value
+                why = f"no user-visible burn under SLO config {version}: {o.reason}"
+            lowered_to_none = o.impact is None and inc.severity not in (Severity.SEV_1, Severity.SEV_2)
+            if new_sev != inc.severity.value and not lowered_to_none:   # SEV-3 / UNATTRIBUTED stay as set
+                payload = {"from": inc.severity.value, "to": new_sev, "reason": why}
+                if o.impact is not None:
+                    payload["impact"] = to_jsonable(o.impact)
+                cmd.record(inc.id, EventType.SEVERITY_CHANGED, x_actor, x_role, payload)
             old = before.get(o.evaluation.service)
             recomputed.append({"incident_id": inc.id, "service": inc.service, "run_id": inc.run_id,
                                "before": _summary(old) if old else None, "after": _summary(o)})
@@ -312,9 +328,13 @@ def service_report(service: str, run_id: str | None = None) -> dict:
     doc = run_or_404(run_id) if run_id else latest_run()
     if doc is None:
         raise NotFound("No run to report on", detail="replay a scenario first: POST /api/scenarios/{id}/replay")
-    window = next((observation_doc(o) for o in evaluate_run(doc, cfg) if o.evaluation.service == service), None)
+    source = metrics_source()
+    window = next((observation_doc(o) for o in evaluate_run(doc, cfg, source)
+                   if o.evaluation.service == service), None)
+    long_window = long_window_doc(doc["id"], cfg, source)
     return {"service": service, "run_id": doc["id"], "scenario": doc["scenario"], "part": doc["part"],
-            "config_version": cfg.slo.version, "window": window, "long_window": long_window_doc(doc["id"], cfg)}
+            "config_version": cfg.slo.version, "window": window, "long_window": long_window,
+            "metrics_port": source.choice(), "metrics_served_by": source.served_by}
 
 
 @router.get("/incidents/{incident_id}/impact")

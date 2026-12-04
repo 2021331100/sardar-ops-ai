@@ -151,6 +151,9 @@ export interface ServiceReport {
     gaps: [string, string][];
     indicators: LongIndicator[];
   } | null;
+  /** config/adapters.yaml ports.metrics, and who actually answered (a failover names the store) */
+  metrics_port: string;
+  metrics_served_by: string;
 }
 
 export interface SloOverviewRow {
@@ -221,6 +224,18 @@ export interface ScenarioRow {
   counts: Record<string, number>;
   runs: number;
   last_run: RunSummary | null;
+  seed: number | null;
+  /** false: this seed is not generated yet; the shipped index is listed and the first replay generates it */
+  seed_ready: boolean;
+}
+
+export interface ServiceSlo {
+  service: string;
+  objective: number;
+  window_days: number;
+  budgeting_method: string;
+  edge_path: boolean;
+  measured_at: string | null;
 }
 
 export interface IncidentImpactDoc {
@@ -251,6 +266,8 @@ export const useServiceReport = (service: string | undefined, runId?: string) =>
 
 export const useSloConfig = () =>
   useQuery({ queryKey: ["slo-config"], queryFn: () => api.get<SloConfigDoc>("/slo/config"), refetchInterval: false });
+
+export const useServices = () => useQuery({ queryKey: ["services"], queryFn: () => api.get<ServiceSlo[]>("/services") });
 
 export const useRuns = () => useQuery({ queryKey: ["runs"], queryFn: () => api.get<RunSummary[]>("/runs") });
 

@@ -29,21 +29,6 @@ OWNER = {"X-Role": "service_owner", "X-Actor": "owner-demo"}
 AGENT = {"X-Role": "agent", "X-Actor": "auto-agent"}
 
 
-@pytest.fixture()
-def env(tmp_path, monkeypatch):
-    if not FIXTURES.exists():
-        pytest.skip("organizer pack not present")
-    monkeypatch.setenv("SARDAR_DB", str(tmp_path / "flow.db"))
-    monkeypatch.setenv("SARDAR_FIXTURES_DIR", str(FIXTURES))
-    app_config.settings.cache_clear()
-    migrate(app_config.settings().db_path)
-    from sardar.app.main import create_app
-    from sardar.app.routers.plans import remediation
-
-    yield TestClient(create_app()), remediation()
-    app_config.settings.cache_clear()
-
-
 def open_attributed(services, scenario: str, run_id: str = "RUN-0001", mode: str = "pool_overflow",
                     root: Path = FIXTURES) -> str:
     loaded = FixtureLoader(root).load(scenario, "corrected")
@@ -216,8 +201,11 @@ def test_A_plan_is_held_by_the_human_hold_and_closes_after_verification(env):
 
 
 def test_G_conflict_is_refused_and_escalated_with_controller_evidence(env):
-    client, services = env
-    inc = open_attributed(services, "G")
+    flow_G(*env)
+
+
+def flow_G(client, services, root: Path = FIXTURES):
+    inc = open_attributed(services, "G", root=root)
     out = client.post(f"/api/incidents/{inc}/plans", headers=AGENT).json()
     assert out["next"] == "escalated"
     assert status(client, inc) == "ESCALATED"
@@ -231,8 +219,11 @@ def test_G_conflict_is_refused_and_escalated_with_controller_evidence(env):
 
 
 def test_H_no_endless_retry_escalates_with_the_bundle(env):
-    client, services = env
-    inc = open_attributed(services, "H")
+    flow_H(*env)
+
+
+def flow_H(client, services, root: Path = FIXTURES):
+    inc = open_attributed(services, "H", root=root)
     for cycle in range(1, 6):
         out = client.post(f"/api/incidents/{inc}/plans", headers=AGENT).json()
         assert "roll_back" not in [a["kind"] for a in out["plan"]["actions"]], "prior revision is broken"
@@ -271,6 +262,7 @@ def test_kill_switch_and_autonomy_controls(env):
     r = client.put("/api/controls/autonomy", headers=SRE, json={"level": "L2", "reason": "drill"})
     assert r.json()["level"] == "L2" and r.json()["history"][0]["to"] == "L2"
     assert set(r.json()["roles"]["approvers"]) == {"platform", "sre"}, "from safety.yaml, for the UI"
+    assert r.json()["remediation_mode"] in ("simulated", "git_pr"), "adapters.yaml ports.remediation, read live"
 
 
 def test_kill_switch_stops_the_next_step(env):

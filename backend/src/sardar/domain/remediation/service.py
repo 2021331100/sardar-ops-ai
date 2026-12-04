@@ -11,6 +11,7 @@ request does not use up its idempotency key, so the same request succeeds once a
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -28,6 +29,7 @@ from sardar.domain.errors import (
 )
 from sardar.domain.events import DomainEvent
 from sardar.domain.events import EventType as E
+from sardar.domain.remediation.drift import CONTROLLER_REVERT, DIRECT_KINDS, fields_of, revert_due
 from sardar.domain.remediation.ladder import LadderBuilder
 from sardar.domain.remediation.model import ALLOW, HUMAN_HANDOFF_KINDS, REFUSE, Action, Autonomy, Plan
 from sardar.domain.remediation.policy import AutonomyPolicy, PolicyError
@@ -41,9 +43,10 @@ from sardar.domain.remediation.ports import (
     StoredPlan,
     action_result_doc,
 )
+from sardar.domain.remediation.saga import GitPort, GitRevertSaga, SyncPort, Trace, new_saga, pr_spec
 from sardar.domain.safety.chain import GateResult, SafetyChain
 from sardar.domain.safety.config import SafetyConfig
-from sardar.domain.safety.context import ApprovalRecord, SafetyContext, args_digest
+from sardar.domain.safety.context import ApprovalRecord, SafetyContext, args_digest, owning_controllers
 from sardar.domain.types import ActionCommand, ActionResult, Incident, Status
 
 HUMAN_ROLES = frozenset({"sre", "platform", "service_owner", "manager"})
@@ -90,7 +93,9 @@ def plan_signature(plan: Plan) -> str:
 
 class RemediationService:
     def __init__(self, *, command: Any, store: Any, repo: RemediationRepo, feed: SafetyFeed, runs: RunLookup,
-                 clusters: ClusterFactory, config: SafetyConfig, clock: Any) -> None:
+                 clusters: ClusterFactory, config: SafetyConfig, clock: Any, git: GitPort | None = None,
+                 sync: SyncPort | None = None, mode: Callable[[], str] | None = None,
+                 trace: Trace | None = None) -> None:
         self.command = command          # IncidentCommandService (Sagor)
         self.store = store              # AuditStore + IdGenerator (Sagor)
         self.repo = repo
@@ -100,6 +105,11 @@ class RemediationService:
         self.config = config
         self.clock = clock
         self.chain = SafetyChain.from_config(config)
+        self.git = git                  # R11 Git path (None: plans carry no open_revert_pr step)
+        self.sync = sync
+        self.mode = mode or (lambda: "simulated")   # adapters.yaml ports.remediation: simulated | git_pr
+        self.trace = trace              # saga.<step> spans (R13), injected by the adapter wiring
+        self._reverts_seen: set[str] = set()   # action ids whose controller revert is already recorded
 
     # ------------------------------------------------------------------ policy
 
@@ -223,11 +233,12 @@ class RemediationService:
             incident_id=incident_id, created_at=self.clock.now(), created_by=created_by,
             previous_attempts=attempts, next_action_id=lambda: self.store.next_id("action"),
             service=incident.service, companion_fields=same_commit_fields(snapshot, incident.attribution),
+            git=git_change(snapshot, incident.attribution) if self.git is not None else None,
         )
         plan = ladder.plan
         for action in plan.actions:
             self.gate(action, snapshot, incident, actor=actor, role=role)
-        primary = _primary(plan)
+        primary = _primary(plan, self.mode())
         stored = StoredPlan(plan, primary.id if primary else None, snapshot, ladder.as_dict())
         self.repo.save_plan(stored)
         self.command.record(incident_id, E.PLAN_PROPOSED, actor, role,
@@ -247,6 +258,8 @@ class RemediationService:
             reason = f"{primary.kind} refused by {refusal.guard}: {refusal.reason}"
             self._escalate(incident_id, reason, actor, role, stored=stored, guard=refusal)
             return {"plan": plan_doc(stored), "next": "escalated", "reason": reason}
+        if primary.kind == "open_revert_pr":
+            return self._open_saga(incident_id, stored, primary, actor, role)
         if primary.requires_approval and primary.approval_state != "approved":
             self._request_approval(incident_id, stored, primary, actor, role)
             return {"plan": plan_doc(stored), "next": "awaiting_approval",
@@ -270,11 +283,14 @@ class RemediationService:
         payload = {"action_id": action.id, "plan_id": stored.plan.id, "kind": action.kind, "target": action.target,
                    "args": action.args, "holds": holds, "approver_roles": list(self.config.approver_roles),
                    "timeout_at": now + timedelta(minutes=self.config.approval_timeout_minutes),
-                   "reasons": [d.reason for d in action.gate if d.verdict != ALLOW]}
+                   "reasons": [d.reason for d in action.gate if d.verdict != ALLOW],
+                   "reason": (f"held by {', '.join(holds)}" if holds else
+                              "merging a revert PR needs a named human (L1 for R11)" if action.kind == "open_revert_pr"
+                              else "a named human decides this step")}
         incident = self.command.get(incident_id)
         if transition and incident.status is Status.PLANNING:
             self.command.transition(incident_id, Status.AWAITING_APPROVAL,
-                                    f"{action.kind} needs approval ({', '.join(holds)})", actor, role,
+                                    f"{action.kind} needs approval ({payload['reason']})", actor, role,
                                     extra_events=[(E.APPROVAL_REQUESTED, payload)])
         else:
             self.command.record(incident_id, E.APPROVAL_REQUESTED, actor, role, payload)
@@ -327,7 +343,7 @@ class RemediationService:
         plan = Plan(new_id, incident.id, actions, f"{actor} ({role})", plan_id, self.clock.now())
         for a in plan.actions:
             self.gate(a, old.snapshot, incident, actor=actor, role=role)
-        primary = _primary(plan)
+        primary = _primary(plan, self.mode())
         stored = StoredPlan(plan, primary.id if primary else None, old.snapshot, {**old.ladder, "edited": diff})
         self.repo.save_plan(stored)
         self.command.record(incident.id, E.PLAN_EDITED, actor, role,
@@ -362,6 +378,8 @@ class RemediationService:
             self.command.record(incident_id, E.APPROVAL_GRANTED, actor, role, payload)
         elif decision == "reject":
             self._close_approval(action_id, incident_id, stored, action, "rejected", actor, role, rationale, now)
+            self._compensate_saga(incident_id, action, f"approval rejected by {actor}: {rationale}", actor, role,
+                                  stored)
             if incident.status is Status.AWAITING_APPROVAL:
                 self.command.transition(incident_id, Status.NEEDS_REVIEW, f"{action.kind} rejected: {rationale}",
                                         actor, role, extra_events=[(E.APPROVAL_REJECTED, payload)])
@@ -369,6 +387,7 @@ class RemediationService:
                 self.command.record(incident_id, E.APPROVAL_REJECTED, actor, role, payload)
         elif decision == "escalate":
             self._close_approval(action_id, incident_id, stored, action, "rejected", actor, role, rationale, now)
+            self._compensate_saga(incident_id, action, f"escalated by {actor}: {rationale}", actor, role, stored)
             self._escalate(incident_id, f"escalated by {actor}: {rationale}", actor, role, stored=stored)
         else:
             raise ValidationFailed(f"Unknown decision {decision!r}", detail="decision must be approve | reject | escalate")
@@ -406,6 +425,9 @@ class RemediationService:
             stored, action = self._find_action(row.incident_id, row.action_id)
             self._close_approval(row.action_id, row.incident_id, stored, action, "timed_out", "auto-agent",
                                  AGENT_ROLE, "approval timed out", now)
+            # an open revert PR nobody approved is closed and its branch deleted, as on reject or escalate
+            self._compensate_saga(row.incident_id, action, f"approval timed out after "
+                                  f"{self.config.approval_timeout_minutes} min", "auto-agent", AGENT_ROLE, stored)
             payload = {"action_id": row.action_id, "plan_id": row.plan_id, "requested_at": row.requested_at,
                        "timeout_minutes": self.config.approval_timeout_minutes,
                        "on_timeout": self.config.approval_on_timeout}
@@ -418,6 +440,61 @@ class RemediationService:
                 self.command.record(row.incident_id, E.APPROVAL_TIMED_OUT, "auto-agent", AGENT_ROLE, payload)
             timed_out.append(row.action_id)
         return timed_out
+
+    def check_controller_reverts(self, now: datetime | None = None, lookback: timedelta = timedelta(days=1)) -> list[str]:
+        """Worker tick: a direct fix on a controller-owned object (allowed only while a deny window held the
+        controller) is put back to Git's value once the controller may sync again. The write is replayed as
+        the controller's, and `action_failed` with reason `controller_revert` is recorded once per action
+        (platform alert #3). An open incident is escalated: Git still holds the bad value."""
+        now = now or self.clock.now()
+        reverted = []
+        for key in self.repo.applied_keys(now - lookback):
+            doc = key.result or {}
+            if doc.get("kind") not in DIRECT_KINDS or not doc.get("plan_id"):
+                continue
+            if key.action_id in self._reverts_seen:
+                continue
+            stored = self.repo.get_plan(doc["plan_id"])
+            action = next((a for a in stored.plan.actions if a.id == key.action_id), None) if stored else None
+            if action is None:
+                continue
+            snap = stored.snapshot
+            ctx = SafetyContext(sim_now=snap.run.sim_now, changes=snap.changes,
+                                controllers=snap.controllers if snap.controllers else self.config.controllers,
+                                sync_windows=snap.sync_windows)
+            due = revert_due(ctx, action, key.created_at, now)
+            if due is None:
+                continue
+            # the history is read only once a revert is due, and an action handled once is never read again
+            if self._revert_recorded(key.incident_id, action.id):
+                self._reverts_seen.add(action.id)
+                continue
+            cluster = self.clusters.for_run(snap)
+            ref, fields = action.args["object_ref"], fields_of(action)
+            if any(str(cluster.current(ref, f["field"])) != str(f["to_value"]) for f in fields):
+                continue   # someone changed it since: nothing of ours for the controller to revert
+            written = cluster.write_from_git(ref, {f["field"]: f["from_value"] for f in fields},
+                                             "self-heal", due["controller"])
+            changed = ", ".join(f"{w['field']} {w['before']} -> {w['after']}" for w in written)
+            message = (f"{due['how']}: {ref} {changed}. The out-of-band {action.kind} held only while the "
+                       f"controller was paused; fix it in Git (revert PR)")
+            payload = {"action_id": action.id, "plan_id": stored.plan.id, "kind": action.kind, "target": action.target,
+                       "reason": CONTROLLER_REVERT, "controller": due["controller"], "app": due["app"],
+                       "path": due["path"], "mode": due["mode"], "run_clock": due["run_clock"], "reverted": written,
+                       "message": message, "alternatives": ["open_revert_pr", "escalate"]}
+            incident = self.command.get(key.incident_id)
+            if incident.status in ESCALATABLE_FROM:
+                self._escalate(incident.id, f"{due['controller']} reverted {action.kind} on {ref}: Git still holds "
+                               f"the bad value", "auto-agent", AGENT_ROLE, stored=stored, first=(E.ACTION_FAILED, payload))
+            else:
+                self.command.record(incident.id, E.ACTION_FAILED, "auto-agent", AGENT_ROLE, payload)
+            self._reverts_seen.add(action.id)
+            reverted.append(action.id)
+        return reverted
+
+    def _revert_recorded(self, incident_id: str, action_id: str) -> bool:
+        return any(e.type == E.ACTION_FAILED and (e.payload or {}).get("reason") == CONTROLLER_REVERT
+                   and (e.payload or {}).get("action_id") == action_id for e in self.store.history(incident_id))
 
     # ------------------------------------------------------------------ execute (R5)
 
@@ -445,10 +522,31 @@ class RemediationService:
         # 4. kill switch / role / approval
         result = self.gate(action, stored.snapshot, incident, actor=cmd.actor, role=cmd.role)
         if cmd.dry_run:
+            if action.kind == "open_revert_pr" and self.git is not None:
+                self.git.ensure(stored.snapshot)
+                patch = self.git.preview(stored.snapshot.run.id, pr_spec(action))
+                return {"outcome": "dry_run", "gate": result.as_dict(),
+                        "result": {"action_id": action.id, "outcome": "dry_run", "before": {}, "after": {},
+                                   "message": f"would open {action.args['branch']} with this patch",
+                                   "diff": patch["diff"]}}
             preview = self.clusters.for_run(stored.snapshot).apply(action, cmd.idempotency_key, True) \
                 if action.kind not in HUMAN_HANDOFF_KINDS else None
             return {"outcome": "dry_run", "gate": result.as_dict(),
                     "result": action_result_doc(preview) if preview else None}
+        saga = self.repo.saga_for_action(action.id) if action.kind == "open_revert_pr" else None
+        if action.kind == "open_revert_pr" and (saga is None or saga["status"] == "compensated"):
+            return self._start_saga_by_hand(cmd, incident, stored, action, result)
+        if saga is not None and saga["status"] == "waiting_approval":
+            row = self.repo.approval(action.id)
+            if row is None or row.state != "approved" or \
+                    row.args_digest != args_digest(action.kind, action.target, action.args):
+                self.command.record(incident.id, E.ACTION_REFUSED, cmd.actor, cmd.role, {
+                    "action_id": action.id, "plan_id": stored.plan.id, "kind": action.kind, "target": action.target,
+                    "idempotency_key": cmd.idempotency_key, "guard": "approval", "error": "APPROVAL_MISSING",
+                    "message": "merging the revert PR needs a named human approval", "status": incident.status.value,
+                })
+                raise ApprovalMissing("Merging the revert PR needs an approval",
+                                      detail=f"approve {action.id} first ({' or '.join(self.config.approver_roles)})")
         if result.verdict != ALLOW:
             blocking = result.refused_by or (result.holds[0] if result.holds else None)
             self.command.record(incident.id, E.ACTION_REFUSED, cmd.actor, cmd.role, {
@@ -499,6 +597,8 @@ class RemediationService:
             self.repo.finish_key(cmd.idempotency_key, action_result_doc(result), self._last_event_id(incident.id))
             return {"outcome": "applied", "result": action_result_doc(result)}
 
+        if action.kind == "open_revert_pr":
+            return self._finish_saga(cmd, incident, stored, action)
         cluster = self.clusters.for_run(stored.snapshot)
         result: ActionResult = cluster.apply(action, cmd.idempotency_key, False)
         doc = {**action_result_doc(result), "idempotency_key": cmd.idempotency_key, "plan_id": stored.plan.id,
@@ -535,6 +635,160 @@ class RemediationService:
                 self._escalate(cmd.incident_id, f"automatic step stopped: {exc.message}", cmd.actor, cmd.role)
             return {"outcome": "refused", "error": exc.code, "message": exc.message}
 
+    # ------------------------------------------------------------------ Git saga (R11)
+
+    def _saga_runner(self, incident_id: str, actor: str, role: str) -> GitRevertSaga:
+        if self.git is None or self.sync is None:
+            raise ValidationFailed("The Git path is not configured", detail="no GitPort / controller wired")
+
+        def emit(type_: str, payload: dict) -> None:
+            self.command.record(incident_id, type_, actor, role, payload)
+
+        return GitRevertSaga(self.git, self.sync, emit, self.clock.now, self.trace)
+
+    def sagas(self, incident_id: str) -> list[dict]:
+        self.command.get(incident_id)
+        out = []
+        for saga in self.repo.sagas_for(incident_id):
+            log = self.git.log(saga["run_id"], 12) if self.git is not None else []
+            out.append({**saga, "git_log": log})
+        return out
+
+    def _open_saga(self, incident_id: str, stored: StoredPlan, action: Action, actor: str, role: str) -> dict:
+        """safety chain -> PR -> CI (a proposal: nothing reaches the cluster), then wait for a human merge."""
+        existing = self.repo.saga_for_action(action.id)
+        if existing is not None and existing["status"] != "compensated":
+            return {"plan": plan_doc(stored), "next": "awaiting_approval", "saga": existing,
+                    "reason": "the revert PR is already open"}
+        runner = self._saga_runner(incident_id, actor, role)
+        saga = new_saga(f"SAGA-{action.id}", incident_id, stored.plan.id, action.id, stored.snapshot.run.id)
+        gate = {"verdict": "allow" if all(d.verdict == ALLOW for d in action.gate) else "require_approval",
+                "decisions": [to_jsonable(d) for d in action.gate]}
+        runner.open(saga, action, stored.snapshot, gate)
+        self.repo.save_saga(saga, self.clock.now())
+        if saga["status"] == "compensated":
+            reason = f"revert PR stopped and compensated: {saga.get('reason')}"
+            self._escalate(incident_id, reason, actor, role, stored=stored)
+            return {"plan": plan_doc(stored), "next": "escalated", "reason": reason, "saga": saga}
+        action.requires_approval = True
+        action.approval_state = "pending"
+        self.repo.update_action(stored.plan.id, action)
+        self._request_approval(incident_id, stored, action, actor, role)
+        holds = [d.guard for d in action.gate if d.verdict != ALLOW]
+        reason = (f"revert PR {saga['pr']['branch']} opened and CI passed; merging needs a named human"
+                  + (f" (also held by {', '.join(holds)})" if holds else ""))
+        return {"plan": plan_doc(stored), "next": "awaiting_approval", "reason": reason, "saga": saga}
+
+    def _start_saga_by_hand(self, cmd: ActionCommand, incident: Incident, stored: StoredPlan, action: Action,
+                            result: GateResult) -> dict:
+        """A human picked the Git path from the plan (for example after a G-style refusal and resume)."""
+        if result.refused_by is not None:
+            self.command.record(incident.id, E.ACTION_REFUSED, cmd.actor, cmd.role, {
+                "action_id": action.id, "plan_id": stored.plan.id, "kind": action.kind, "target": action.target,
+                "idempotency_key": cmd.idempotency_key, "guard": result.refused_by.guard, "error": result.error_code,
+                "message": result.message, "gate": result.as_dict()["decisions"], "status": incident.status.value,
+            })
+            raise gate_error(result)
+        if incident.status not in (Status.PLANNING, Status.AWAITING_APPROVAL):
+            raise InvalidTransition(f"Cannot open a revert PR while {incident.id} is {incident.status.value}",
+                                    detail="a PR is opened from PLANNING or AWAITING_APPROVAL; resume first")
+        if not self.repo.claim_key(cmd.idempotency_key, action.id, incident.id, self.clock.now()):
+            replay = self._replay(cmd, wait=True)
+            if replay is not None:
+                return replay
+            raise ValidationFailed("Idempotency key is in use", detail="another request with this key is running")
+        out = self._open_saga(incident.id, stored, action, cmd.actor, cmd.role)
+        doc = {"action_id": action.id, "outcome": "pr_opened" if out["next"] == "awaiting_approval" else "failed",
+               "kind": action.kind, "target": action.target, "message": out.get("reason", ""),
+               "idempotency_key": cmd.idempotency_key, "plan_id": stored.plan.id, "at": self.clock.now()}
+        self.repo.finish_key(cmd.idempotency_key, to_jsonable(doc), self._last_event_id(incident.id))
+        return {"outcome": doc["outcome"], "result": to_jsonable(doc), "saga": out.get("saga"), "next": out["next"]}
+
+    def _finish_saga(self, cmd: ActionCommand, incident: Incident, stored: StoredPlan, action: Action) -> dict:
+        """Approved: merge -> controller sync confirmed -> VERIFYING (verify runs as for any step).
+        A deny sync window after the merge is not a failure: the saga waits (`waiting_sync`), the incident
+        stays EXECUTING, and the worker retries the sync once the window has closed (`retry_waiting_syncs`)."""
+        saga = self.repo.saga_for_action(action.id)
+        row = self.repo.approval(action.id)
+        runner = self._saga_runner(incident.id, cmd.actor, cmd.role)
+        if incident.status is not Status.EXECUTING:
+            self.command.transition(incident.id, Status.EXECUTING, "revert PR approved: merging", cmd.actor, cmd.role)
+        saga["merge_key"], saga["merge_actor"], saga["merge_role"] = cmd.idempotency_key, cmd.actor, cmd.role
+        runner.merge_and_sync(saga, action, stored.snapshot, row.approver if row else cmd.actor,
+                              row.rationale if row else "")
+        self.repo.save_saga(saga, self.clock.now())
+        return self._after_sync(saga, incident.id, stored, action, cmd.idempotency_key, cmd.actor, cmd.role)
+
+    def _after_sync(self, saga: dict, incident_id: str, stored: StoredPlan, action: Action, key: str,
+                    actor: str, role: str) -> dict:
+        sync = next(st for st in saga["steps"] if st["name"] == "sync")
+        outcome = {"verifying": "applied", "waiting_sync": "waiting_sync"}.get(saga["status"], "failed")
+        doc = {"action_id": action.id, "outcome": outcome,
+               "before": {"object_ref": action.target, "fields": {f["field"]: f["from_value"] for f in action.args["fields"]}},
+               "after": {"object_ref": action.target, "fields": sync["detail"].get("live") or {}},
+               "message": sync["detail"].get("how") or saga.get("reason") or sync["detail"].get("reason", ""),
+               "idempotency_key": key, "plan_id": stored.plan.id, "kind": action.kind,
+               "target": action.target, "args": action.args, "actor": actor, "role": role,
+               "at": self.clock.now(), "saga_id": saga["id"], "merge_sha": (saga.get("pr") or {}).get("merge_sha")}
+        if outcome == "waiting_sync":
+            self.repo.finish_key(key, to_jsonable(doc), self._last_event_id(incident_id))
+            return {"outcome": "waiting_sync", "result": to_jsonable(doc), "saga": saga}
+        if outcome == "failed":
+            self.command.record(incident_id, E.ACTION_FAILED, actor, role, doc)
+            self.repo.finish_key(key, to_jsonable(doc), self._last_event_id(incident_id))
+            why = saga.get("reason") or sync["detail"].get("reason") or saga["status"]
+            self._escalate(incident_id, f"revert PR did not reach the cluster: {why}", actor, role, stored=stored)
+            return {"outcome": "failed", "result": to_jsonable(doc), "saga": saga}
+        self.command.record(incident_id, E.ACTION_EXECUTED, actor, role, doc)
+        first_event = self._last_event_id(incident_id)
+        self.repo.finish_key(key, to_jsonable(doc), first_event)
+        if self.command.get(incident_id).status is Status.EXECUTING:
+            self.command.transition(incident_id, Status.VERIFYING, "revert merged and synced; verifying recovery",
+                                    actor, role,
+                                    outbox=[{"id": f"verify-{key}", "topic": "verify",
+                                             "payload": {"incident_id": incident_id, "plan_id": stored.plan.id}}])
+        return {"outcome": "applied", "result": to_jsonable(doc), "event_id": first_event, "saga": saga}
+
+    def retry_waiting_syncs(self, now: datetime | None = None) -> list[str]:
+        """Worker tick: a merged revert PR that a deny sync window held is synced once the window has closed.
+        The run's clock is sim_now plus the wall time since the merge (as for controller reverts)."""
+        now = now or self.clock.now()
+        moved = []
+        for saga in self.repo.sagas_waiting():
+            stored = self.repo.get_plan(saga["plan_id"])
+            action = next((a for a in stored.plan.actions if a.id == saga["action_id"]), None) if stored else None
+            if action is None or not saga.get("merge_key"):
+                continue
+            merged_at = datetime.fromisoformat(next(st for st in saga["steps"] if st["name"] == "merge")["at"])
+            run = stored.snapshot.run
+            clock = run.sim_now + max(timedelta(0), now - merged_at)
+            snapshot = dataclasses.replace(stored.snapshot, run=dataclasses.replace(run, sim_now=clock))
+            actor, role = saga.get("merge_actor") or "auto-agent", saga.get("merge_role") or AGENT_ROLE
+            self._saga_runner(saga["incident_id"], actor, role).sync(saga, action, snapshot)
+            if saga["status"] == "waiting_sync":
+                continue
+            self.repo.save_saga(saga, self.clock.now())
+            self._after_sync(saga, saga["incident_id"], stored, action, saga["merge_key"], actor, role)
+            moved.append(saga["id"])
+        return moved
+
+    def _compensate_saga(self, incident_id: str, action: Action, reason: str, actor: str, role: str,
+                         stored: StoredPlan) -> None:
+        if action.kind != "open_revert_pr":
+            return
+        saga = self.repo.saga_for_action(action.id)
+        if saga is None or saga["status"] in ("compensated", "done"):
+            return
+        self._saga_runner(incident_id, actor, role).compensate(saga, reason, stored.snapshot, pr_spec(action))
+        self.repo.save_saga(saga, self.clock.now())
+
+    def saga_verified(self, action_id: str, recovered: bool, note: str, actor: str, role: str) -> None:
+        saga = self.repo.saga_for_action(action_id)
+        if saga is None or saga["status"] != "verifying":
+            return
+        self._saga_runner(saga["incident_id"], actor, role).finish(saga, recovered, note)
+        self.repo.save_saga(saga, self.clock.now())
+
     # ------------------------------------------------------------------ escalate / resume
 
     def evidence_bundle(self, incident_id: str, stored: StoredPlan | None = None) -> dict:
@@ -548,6 +802,9 @@ class RemediationService:
             "actions": [{"key": k.key, "action_id": k.action_id, "state": k.state, "result": k.result}
                         for k in self.repo.keys_for(incident_id)],
             "verifications": verifications,
+            "sagas": [{k: v for k, v in sg.items() if k != "steps"} | {"steps": [(st["name"], st["status"])
+                       for st in sg["steps"]]} for sg in self.repo.sagas_for(incident_id)]
+            if hasattr(self.repo, "sagas_for") else [],
             "trajectory": f"/api/incidents/{incident_id}/trajectory",
             "history": f"/api/history/{incident_id}",
         }
@@ -590,13 +847,22 @@ class RemediationService:
                        detail=f"no plan of {incident_id} has action {action_id!r}")
 
     def _executed_attempts(self, incident_id: str) -> list[dict]:
+        """Reverts already applied in this incident, with what the last failed verification said about them:
+        "cause removed, symptom persists" makes the next plan shed load instead of reverting again."""
+        failed = None
+        if hasattr(self.store, "history"):
+            failed = next((e.payload.get("verification") or {} for e in reversed(self.store.history(incident_id))
+                           if e.type == E.VERIFICATION_FAILED), None)
+        storm = bool(failed) and failed.get("cause_removed") is True and failed.get("symptom_resolved") is False
         out = []
         for k in self.repo.keys_for(incident_id):
             r = k.result or {}
-            if k.state == "done" and r.get("outcome") == "applied" and r.get("kind") == "roll_back":
+            if k.state == "done" and r.get("outcome") == "applied" and r.get("kind") in ROLLBACK_KINDS:
                 out.append({"action": "roll_back", "target": r.get("target"),
                             "applied_value": (r.get("args") or {}).get("to_value"), "at": r.get("at"),
-                            "note": "applied earlier in this incident and did not verify"})
+                            "note": (f"applied earlier in this incident: {failed.get('note')}" if storm
+                                     else "applied earlier in this incident and did not verify"),
+                            **({"cause_removed": True, "symptom_resolved": False} if storm else {})})
         return out
 
     def _last_event_id(self, incident_id: str) -> str | None:
@@ -611,8 +877,7 @@ def same_commit_fields(snapshot: SafetySnapshot, attribution: Any) -> list[dict]
     cause = getattr(attribution, "cause", None)
     if cause is None:
         return []
-    by_id = {c.id: c for c in snapshot.changes}
-    origin = by_id.get(getattr(cause, "change_event_id", None) or "")
+    origin = origin_change(snapshot, cause)
     if origin is None or not origin.sha:
         return []
     return [{"field": c.field, "previous": c.previous, "current": c.current, "change_event_id": c.id}
@@ -621,10 +886,52 @@ def same_commit_fields(snapshot: SafetySnapshot, attribution: Any) -> list[dict]
             and (c.object_kind, c.object_name) == (origin.object_kind, origin.object_name)]
 
 
-def _primary(plan: Plan) -> Action | None:
-    """The step that removes the cause (roll_back) if the plan has one, else the lowest rung."""
-    roll = next((a for a in plan.actions if a.kind == "roll_back"), None)
-    return roll or (plan.actions[0] if plan.actions else None)
+ROLLBACK_KINDS = frozenset({"roll_back", "open_revert_pr"})
+
+
+def _primary(plan: Plan, mode: str = "simulated") -> Action | None:
+    """The step that removes the cause, else the lowest rung. With remediation: git_pr the revert goes
+    through Git (open_revert_pr); with simulated it is applied to the cluster (roll_back), which the
+    safety chain refuses when a self-healing controller owns the object (scenario G)."""
+    # A metastable storm (cause removed, symptom persists) is answered by shedding load, never the revert again.
+    preferred = ("load_shed", "open_revert_pr", "roll_back") if mode == "git_pr" else ("load_shed", "roll_back")
+    for kind in preferred:
+        found = next((a for a in plan.actions if a.kind == kind), None)
+        if found is not None:
+            return found
+    return plan.actions[0] if plan.actions else None
+
+
+def origin_change(snapshot: SafetySnapshot, cause: Any) -> Any:
+    """The ChangeEvent behind the attributed cause: by id, else the latest Git change to the same field
+    with the same value (attribution and the safety feed may number change events differently)."""
+    if cause is None:
+        return None
+    found = next((c for c in snapshot.changes if c.id == getattr(cause, "change_event_id", None)), None)
+    if found is not None:
+        return found
+    ref = str(getattr(cause, "object_ref", "") or "")
+    same = [c for c in snapshot.changes if c.source == "git" and c.field == getattr(cause, "field", None)
+            and f"{c.object_kind}/{c.object_name}" == ref and str(c.current) == str(getattr(cause, "current", None))
+            and c.at <= snapshot.run.sim_now]
+    return max(same, key=lambda c: c.at) if same else None
+
+
+def git_change(snapshot: SafetySnapshot, attribution: Any) -> dict | None:
+    """Where the cause lives in Git, and the later commits on the same file a revert must not undo."""
+    origin = origin_change(snapshot, getattr(attribution, "cause", None))
+    if origin is None or origin.source != "git" or not origin.path:
+        return None
+    later = [{"sha": c.sha or c.id, "field": c.field, "message": c.message, "change_record": c.change_record,
+              "is_emergency": c.is_emergency, "at": c.at.isoformat(), "author": c.author}
+             for c in snapshot.changes
+             if c.source == "git" and c.path == origin.path and c.at > origin.at and c.sha != origin.sha
+             and c.field and c.at <= snapshot.run.sim_now]
+    ctx = SafetyContext(sim_now=snapshot.run.sim_now, changes=snapshot.changes, controllers=snapshot.controllers,
+                        sync_windows=snapshot.sync_windows)
+    owners = owning_controllers(ctx, [origin])
+    return {"repo": origin.repo, "path": origin.path, "sha": origin.sha, "later": later,
+            "controller": owners[0].get("name") if owners else None}
 
 
 def _require_reason(reason: str | None) -> None:

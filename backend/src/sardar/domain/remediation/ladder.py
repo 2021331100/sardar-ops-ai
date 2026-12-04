@@ -4,6 +4,12 @@ retry_with_backoff -> refresh -> circuit_break (single route) -> fall_back
 -> roll_back (field-level) -> quarantine -> escalate
 
 Which rungs apply depends on the failure mode (config/safety.yaml `ladder.by_failure_mode`).
+
+Metastable state (R12): when a revert of the attributed change already ran (in the run's own history or
+earlier in this incident) and verification or the counters say "cause removed, symptom persists", the
+same revert is not offered again. A `load_shed` step comes in instead: it rejects the callers' retries and
+excess calls to the overloaded upstream so its queue can drain. It rejects traffic on purpose, so its
+blast radius is the upstream and all its callers (multi_service), which always holds it for a human.
 A rung that does not apply is listed in `skipped` with the reason, so the plan explains
 itself. Restart and scale are never rungs; `excluded` says why for this failure mode.
 
@@ -83,7 +89,7 @@ class LadderBuilder:
     def build(self, attribution: Any, impact: Any, *, plan_id: str, incident_id: str, created_at: datetime,
               created_by: str = "rules", previous_attempts: list[dict] | tuple = (),
               next_action_id: Callable[[], str] | None = None, service: str | None = None,
-              companion_fields: list[dict] | tuple = ()) -> LadderPlan:
+              companion_fields: list[dict] | tuple = (), git: dict | None = None) -> LadderPlan:
         counter = iter(range(1, 100))
         new_id = next_action_id or (lambda: f"{plan_id}-A{next(counter)}")
         verdict = _get(attribution, "verdict")
@@ -107,6 +113,10 @@ class LadderBuilder:
             return result
 
         self._companions = [c for c in companion_fields if c.get("field") != _get(cause, "field")]
+        storm = _metastable(cause, previous_attempts)
+        if storm is not None:
+            basis["state"] = "cause_removed_symptom_persists"
+            basis["state_note"] = _get(storm, "note")
         rungs = self.config.rungs_by_failure_mode.get(str(mode), self.config.default_rungs)
         for kind, level in RUNG_LEVEL.items():
             if kind not in rungs:
@@ -117,6 +127,14 @@ class LadderBuilder:
                 result.skipped.append(SkippedRung(level, kind, built))
             else:
                 result.plan.actions.append(built)
+                if kind == "roll_back" and git:
+                    result.plan.actions.append(self._open_revert_pr(new_id(), plan_id, built, git))
+
+        if storm is not None:
+            shed = self._load_shed(new_id(), plan_id, cause, impact, service, storm)
+            at = next((i for i, a in enumerate(result.plan.actions) if a.ladder_level > LadderLevel.CIRCUIT_BREAK),
+                      len(result.plan.actions))
+            result.plan.actions.insert(at, shed)
 
         reason = ("every rung above was skipped" if not result.plan.actions
                   else "if the steps above do not verify, a human takes over with the evidence bundle")
@@ -205,6 +223,53 @@ class LadderBuilder:
                              for f in fields]},
         )
 
+    def _open_revert_pr(self, action_id: str, plan_id: str, roll_back: Action, git: dict) -> Action:
+        """The same field-level revert, through Git: a PR the controller syncs after a human merges it (R11)."""
+        a = roll_back.args
+        sha = str(git.get("sha") or "")[:7]
+        fields = a["fields"]
+        names = ", ".join(f["field"].rsplit(".", 1)[-1] for f in fields)
+        protect = list(git.get("later") or [])
+        kept = "; ".join(f"{p['sha'][:7]} {p['field']}"
+                         f"{' (' + p['change_record'] + ')' if p.get('change_record') else ''}" for p in protect)
+        body = (f"Field-level revert of {sha} on {git['path']}: "
+                + ", ".join(f"{f['field']} {f['from_value']} -> {f['to_value']}" for f in fields) + ". "
+                + (f"Not `git revert {sha}` and not a checkout of the previous file revision: later commits on "
+                   f"this file stay as they are ({kept})." if protect else "No later commit touches this file."))
+        args = {"object_ref": a["object_ref"], "repo": git.get("repo") or "infra/mesh", "path": git["path"],
+                "revert_of": git.get("sha"), "change_event_id": a.get("change_event_id"), "fields": fields,
+                "field": a["field"], "from_value": a["from_value"], "to_value": a["to_value"],
+                "branch": f"sardar/revert-{sha or 'change'}-{action_id.lower()}",
+                "title": f"Revert {names} on {a['object_ref']} ({sha})", "body": body, "protect": protect,
+                "controller": git.get("controller"), "via": "git_pr"}
+        return self._action(
+            action_id, plan_id, "open_revert_pr", LadderLevel.ROLL_BACK, a["object_ref"], args,
+            idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="single_service",
+            note=("Git-first: a PR with the field-level patch; CI checks it, a human merges it and the controller "
+                  "syncs it, so nothing fights the controller. Compensations close the PR, revert the merge and "
+                  "resync"),
+            undo={"kind": "revert_merge", "object_ref": a["object_ref"], "path": git["path"]},
+        )
+
+    def _load_shed(self, action_id: str, plan_id: str, cause: Any, impact: Any, service: str | None,
+                   storm: Any) -> Action:
+        upstream = _get(storm, "upstream") or _service_of(cause) or service
+        ref, fld = _get(cause, "object_ref"), _get(cause, "field")
+        args = {"service": upstream, "caller": service, "level": "on", "retry_attempts": 0,
+                "excess": "rejected at the caller's sidecar with 503 and retry-after; counted as mesh_rejected",
+                "duration_minutes": 15,
+                "cause": {"object_ref": ref, "field": fld, "bad_value": _get(cause, "current"),
+                          "restored_value": _get(cause, "previous"), "reverted_by": _get(storm, "by")},
+                "evidence": _get(storm, "note")}
+        return self._action(
+            action_id, plan_id, "load_shed", LadderLevel.CIRCUIT_BREAK, f"service:{upstream}", args,
+            idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="multi_service",
+            note=(f"stops {service or 'the callers'} retrying into {upstream} and rejects calls above its capacity so "
+                  f"the queue drains; the cause ({fld}) is already back to {_get(cause, 'previous')}, so reverting "
+                  f"again changes nothing. Undo turns shedding off; it ends by itself after 15 min"),
+            undo={"kind": "load_shed", "service": upstream, "level": "off"},
+        )
+
     def _quarantine(self, new_id, plan_id, cause, impact, service, attempts) -> Action | str:
         scope = _get(impact, "scope")
         pods = list(_get(impact, "affected_pods") or ())
@@ -237,6 +302,17 @@ class LadderBuilder:
                 return (f"the previous revision is broken too: {fld}={value} disables the pool, "
                         f"so rolling back would not recover")
         return None
+
+
+def _metastable(cause: Any, attempts: list | tuple) -> Any:
+    """A revert of this cause that removed it but left the symptom (from the run or an earlier step)."""
+    ref, previous = _get(cause, "object_ref"), _get(cause, "previous")
+    for attempt in attempts:
+        if _get(attempt, "action") == "roll_back" and _get(attempt, "target") == ref \
+                and str(_get(attempt, "applied_value")) == str(previous) \
+                and _get(attempt, "cause_removed") is True and _get(attempt, "symptom_resolved") is False:
+            return attempt
+    return None
 
 
 def _worst_route(impact: Any) -> str | None:

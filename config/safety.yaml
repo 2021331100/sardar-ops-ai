@@ -68,6 +68,7 @@ autonomy:
     open_revert_pr: L1
     roll_back: L2
     quarantine: L2
+    load_shed: L2                 # also held by blast_radius: it rejects traffic of every caller on purpose
     escalate: L0
     ask_operator: L0
 

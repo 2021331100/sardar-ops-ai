@@ -23,6 +23,7 @@ from typing import Any
 import httpx
 
 from sardar.adapters.resilience import BreakerOpen, CircuitBreaker
+from sardar.adapters.resilience import breaker as shared_breaker
 from sardar.domain.slo.export import selector
 from sardar.domain.types import MetricSample, RequestObservation
 
@@ -47,7 +48,8 @@ class PrometheusMetrics:
         self.fallback = fallback_requests          # anything with .requests(run_id, start, end, service)
         self.step = step_seconds
         self.collector_job = collector_job
-        self.breaker = breaker or CircuitBreaker("metrics.prometheus", failure_threshold=3, reset_seconds=30)
+        # shared registry, so an open breaker shows in /ready and /platform/status "degraded"
+        self.breaker = breaker or shared_breaker("metrics.prometheus", failure_threshold=3, reset_seconds=30)
         self._client = client or httpx.Client(timeout=timeout)
         self._seen: dict[tuple[str, str, str], MetricSample] = {}
 
@@ -107,6 +109,43 @@ class PrometheusMetrics:
                     self._seen[seen_key] = sample
                 out.append(sample)
         return out
+
+    # ---------------------------------------------------------------- ObserveSource reads (R7 swap)
+
+    @staticmethod
+    def _is_counter(name: str) -> bool:
+        return name.endswith(("_total", "_count", "_sum", "_bucket"))
+
+    def window_value(self, name: str, labels: dict[str, str], start: datetime, end: datetime) -> float | None:
+        """The same measurement a stored window sample holds, asked of Prometheus at ``end``:
+        the increase over [start, end] for a counter, the last value for a gauge. No series
+        matched is ``None`` (no data), never zero."""
+        seconds = max(1, int((end - start).total_seconds()))
+        fn = "increase" if self._is_counter(name) else "last_over_time"
+        data = self._get("/api/v1/query", {"query": f"sum({fn}({name}{selector(labels)}[{seconds}s]))",
+                                           "time": end.timestamp()})
+        result = data.get("result", [])
+        if not result:
+            return None
+        raw = result[0].get("value", [None, None])[1]
+        return None if raw in (None, "NaN") else float(raw)
+
+    def counter_values(self, name: str, labels: dict[str, str], first: datetime, step_seconds: int,
+                       points: int) -> tuple[float | None, ...]:
+        """One value per timeline point (the raw cumulative value, so the evaluator still sees
+        counter resets). ``last_over_time`` over one step keeps a scrape gap as ``None`` instead
+        of the five-minute lookback filling it with the previous value."""
+        last = first + timedelta(seconds=step_seconds * (points - 1))
+        data = self._get("/api/v1/query_range", {
+            "query": f"last_over_time({name}{selector(labels)}[{step_seconds}s])",
+            "start": first.timestamp(), "end": last.timestamp(), "step": step_seconds,
+        })
+        got: dict[int, float | None] = {}
+        for result in data.get("result", [])[:1]:          # exact labels: one series
+            for t, v in result.get("values", []):
+                got[int(round(float(t)))] = None if v == "NaN" else float(v)
+        base = int(round(first.timestamp()))
+        return tuple(got.get(base + i * step_seconds) for i in range(points))
 
     # ---------------------------------------------------------------- health
 
