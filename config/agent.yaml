@@ -1,7 +1,6 @@
 # SARDAR OPS AI - agent configuration (owner: Omi). R15, R16.
 # Guardrails are enforced in code (backend/src/sardar/domain/agent/guardrails.py),
-# not by this file or by a prompt. Tool allowlist and autonomy levels live in
-# config/safety.yaml (Ebratul) and are read through policy.allowed_tools() / autonomy_for().
+# not by this file or by a prompt.
 
 reasoning:
   adapter: llm               # llm | rules | fault   (fault replays pset_final/fixtures/agentic/llm-faults.json)
@@ -17,18 +16,41 @@ reasoning:
   fault:
     file: pset_final/fixtures/agentic/llm-faults.json
 
-budgets:                     # per incident
+# autonomy, tools and approvals are kept from the H0 template for Ebratul's policy
+# (policy.autonomy_for / policy.allowed_tools). The safety chain, not the agent, enforces them.
+autonomy:                   # L0 observe · L1 suggest · L2 act with approval · L3 act within guardrails
+  default: L1
+  per_action:
+    retry_with_backoff: L3
+    refresh: L3
+    circuit_break_single_route: L3
+    open_revert_pr: L1
+    roll_back: L2
+    quarantine: L2
+  kill_switch: false        # true drops every incident to L0
+
+tools:                      # allowlist; anything else is refused
+  read: [query_metrics, query_logs, get_trace, list_changes, get_revision]
+  propose: [propose_attribution, propose_plan, ask_operator]
+  write: [open_revert_pr, apply_simulated_action]   # each needs dry_run and an idempotency key
+
+budgets:                    # per incident unless stated
   max_agent_steps: 12
   max_tool_calls: 30
   max_tokens: 60000
   max_wall_clock_seconds: 300
   max_identical_plans: 2
+  max_actions_per_hour: 3   # whole platform
+
+approvals:
+  timeout_minutes: 10
+  on_timeout: escalate      # never auto-approve
 
 input_guardrail:
   untrusted_sources: [commit_message, pr_text, log_line, span_attribute]
   flag_on_injection: true    # writes injection_flagged and drops proposals derived from flagged text
 
 attribution:
-  candidate_lookback_hours: 72     # search changes this far before the failure window
+  failure_window_points: 60        # minutes of 1-minute counters read for the failure profile
   require_evidence_kinds: [metric, log, span]
   min_ruled_out: 1

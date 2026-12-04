@@ -1,0 +1,5 @@
+# PLACEHOLDER created by Sagor at H0 from pset_final/starter/config/slo.example.yaml (safety section). Owner: Ebratul.
+human_change_hold_minutes: 30
+emergency_pattern: "^EMERGENCY-"
+self_heal_controllers:
+  - { name: argocd, path: infra/mesh, self_heal: true }
