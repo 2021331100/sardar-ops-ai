@@ -99,6 +99,7 @@ export default function VerifyTab({ incidentId }: { incidentId: string }) {
       <ErrorBanner title="Verification not run" error={verify.error} />
 
       <Panel
+        tone={inc.verification ? (recovered ? "ok" : "sev1") : undefined}
         title="Verification"
         description="Cause removed and symptom resolved are checked separately"
         actions={
@@ -272,7 +273,7 @@ function EvidenceBundle({ event, incidentId }: { event: HistoryEvent; incidentId
   const actions: BundleAction[] = b.actions ?? [];
   const cause = b.attribution?.cause;
   return (
-    <Panel title="Escalation evidence bundle" description={<Timestamp value={event.ts} />}>
+    <Panel tone="sev1" title="Escalation evidence bundle" description={<Timestamp value={event.ts} />}>
       <div className="flex flex-col gap-3">
         <KeyValue
           items={[
