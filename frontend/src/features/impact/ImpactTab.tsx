@@ -4,6 +4,13 @@ import { Banner, EvidenceLink, KeyValue, Panel, SeverityBadge, Skeleton, Stat, T
 import { useIncidentImpact } from "../slo/api";
 import { int, pct, ratio } from "../slo/format";
 
+function loadAmplification(c: Record<string, number>): string {
+  const total = c.upstream_rq_total;
+  const retry = c.upstream_rq_retry;
+  if (total === undefined || retry === undefined || total <= retry) return "—";
+  return (total / (total - retry)).toFixed(2);
+}
+
 export default function ImpactTab({ incidentId }: { incidentId: string }) {
   const q = useIncidentImpact(incidentId);
   if (q.isLoading) return <Skeleton variant="rows" count={4} label="Loading impact" />;
@@ -35,12 +42,8 @@ export default function ImpactTab({ incidentId }: { incidentId: string }) {
               />
               <Stat
                 label="Load amplification"
-                value={
-                  impact.user_visible_requests
-                    ? (impact.internal_attempts / impact.user_visible_requests).toFixed(2)
-                    : "—"
-                }
-                hint="upstream attempts per user request"
+                value={loadAmplification(impact.amplification_counters)}
+                hint="upstream_rq_total / (upstream_rq_total - upstream_rq_retry)"
               />
             </div>
           </Panel>
