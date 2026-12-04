@@ -3,6 +3,7 @@ import {
   CheckSquare, FlaskConical, GaugeCircle, GraduationCap, LayoutGrid, ListTree, Server, SlidersHorizontal,
 } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
+import { Banner } from "../ui";
 import { usePlatformStatus } from "../features/platform/usePlatformStatus";
 import { ROLES, useRole } from "./role";
 
@@ -22,7 +23,7 @@ function EnvironmentBar() {
   const status = usePlatformStatus();
   const s = status.data;
   return (
-    <div className="flex h-10 items-center gap-4 border-b border-border bg-surface px-4 text-xs text-text-2">
+    <div className="flex h-10 items-center gap-4 border-b border-border bg-surface px-4 text-sm text-text-2">
       <span>
         Fixture reading <span className="font-mono text-text">{s?.fixture_reading ?? "-"}</span>
       </span>
@@ -57,33 +58,32 @@ function DegradedBanner() {
   const status = usePlatformStatus();
   if (status.isError) {
     return (
-      <div className="border-b border-sev1 bg-sev1-soft px-4 py-2 text-sev1">
-        API unreachable. Showing the last loaded data; actions are disabled until the platform answers.
-      </div>
+      <Banner tone="danger" title="API unreachable" className="rounded-none">
+        Showing the last loaded data; actions are disabled until the platform answers.
+      </Banner>
     );
   }
   const data = status.data;
   if (!data) return null;
   if (!data.ready || data.read_only) {
     return (
-      <div className="border-b border-sev2 bg-sev2-soft px-4 py-2 text-sev2">
-        Read-only degraded mode: {data.db}. Analysis stays readable; remediation is refused.
-      </div>
+      <Banner tone="degraded" title="Read-only degraded mode" className="rounded-none">
+        {data.db}. Analysis and history stay readable; actions, approvals and closures are refused until the store
+        recovers.
+      </Banner>
     );
   }
   const others = (data.degraded ?? []).filter((d) => d !== "store_read_only");
-  if (others.length > 0) {
-    const worker = others.includes("worker");
-    const breakers = others.filter((d) => d !== "worker");
-    return (
-      <div className="border-b border-border bg-surface-2 px-4 py-2 text-text-2">
-        {worker && <>Worker not running ({data.worker?.reason ?? "no heartbeat"}): queued runs and actions wait until it is back. </>}
-        {breakers.length > 0 && <>Dependency unavailable: {breakers.join(", ")}. </>}
-        Incident data stays readable.
-      </div>
-    );
-  }
-  return null;
+  if (others.length === 0) return null;
+  const worker = others.includes("worker");
+  const breakers = others.filter((d) => d !== "worker");
+  return (
+    <Banner tone="warning" title={worker ? "Worker not running" : "Dependency unavailable"} className="rounded-none">
+      {worker && <>{data.worker?.reason ?? "No heartbeat"}: queued runs and actions wait until it is back. </>}
+      {breakers.length > 0 && <>Circuit open: {breakers.join(", ")}. </>}
+      Incident data stays readable.
+    </Banner>
+  );
 }
 
 export function Shell() {
@@ -110,7 +110,7 @@ export function Shell() {
             </li>
           ))}
         </ul>
-        <div className="mt-auto border-t border-border px-4 py-2 text-xs text-text-3">Times shown in BST (UTC+6)</div>
+        <div className="mt-auto border-t border-border px-4 py-2 text-sm text-text-3">Times shown in BST (UTC+6)</div>
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
         <EnvironmentBar />
