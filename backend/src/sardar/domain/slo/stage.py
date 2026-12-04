@@ -61,7 +61,7 @@ class Observation:
 
 
 def observe_window(source: ObserveSource, run_id: str, start: datetime, end: datetime, at: datetime,
-                   cfg: ObserveConfig, facts: dict[str, Any]) -> list[Observation]:
+                   cfg: ObserveConfig, facts: dict[str, Any], reading: str | None = None) -> list[Observation]:
     samples = source.all_samples(run_id)
     context = facts.get("context") or {}
     out = []
@@ -70,7 +70,7 @@ def observe_window(source: ObserveSource, run_id: str, start: datetime, end: dat
         if not obs:
             continue
         ev = evaluate_requests(obs, slo.service, cfg.slo, start, end, float(facts.get("requests_per_second") or 0),
-                               metric_samples=samples)
+                               metric_samples=samples, reading=reading)
         assessment = assess_impact(ev, samples, context, cfg.impact)
         found = detect(ev, assessment, run_id, at)
         metric = None
@@ -202,7 +202,8 @@ class ObserveStage:
         run = ctx.run
         cfg = self.config()
         facts = self.source.run_facts(run.id) or {}
-        window = observe_window(self.source, run.id, run.window_start, run.window_end, run.sim_now, cfg, facts)
+        window = observe_window(self.source, run.id, run.window_start, run.window_end, run.sim_now, cfg, facts,
+                                reading=run.reading)
         anomalous = [o for o in window if o.anomaly is not None and o.impact is not None]
         if anomalous:
             top = min(anomalous, key=lambda o: _SEV_RANK.get(o.impact.severity.value, 3))

@@ -67,13 +67,15 @@ class UnknownService(LookupError):
 def evaluate_requests(observations: Iterable[Any], service: str, config: SloConfig,
                       data_start: datetime, data_end: datetime,
                       requests_per_second: float,
-                      metric_samples: Iterable[Any] | None = None) -> SloEvaluation:
+                      metric_samples: Iterable[Any] | None = None,
+                      reading: str | None = None) -> SloEvaluation:
     slo = config.service(service)
     if slo is None:
         raise UnknownService(f"no objective configured for service '{service}'")
     indicator = compute_indicator(observations, build_rules(config.exclusions), service=service)
     tiers = evaluate_ladder(indicator.included, data_start, data_end, config.ladder,
-                            slo.objective, config.long_window_assumption)
+                            slo.objective, config.long_window_assumption,
+                            prior_clean_beyond_data=reading in config.prior_clean_beyond_data_readings)
     budget = error_budget(slo.objective, slo.window_days, requests_per_second, indicator.bad)
     metric = None
     if metric_samples is not None and config.metric_path is not None:

@@ -9,6 +9,10 @@ assumption (errata #5). It is configuration, and it is written into every result
 * ``sustained``   - the observed rate held for the whole window.
 * ``prior_clean`` - the time before the data was clean at the same traffic
                     (5 minutes at 14.2% inside 1 hour gives 11.8x).
+
+For the readings named in ``prior_clean_beyond_data_readings`` the configured assumption
+applies only to tiers whose short window the data covers; a tier whose short window is
+longer than the data reads ``prior_clean`` there.
 """
 from __future__ import annotations
 
@@ -106,13 +110,28 @@ def window_burn(samples: tuple[tuple[datetime, bool], ...], data_start: datetime
     )
 
 
+def tier_assumption(tier: LadderTier, data_start: datetime, data_end: datetime, assumption: str,
+                    prior_clean_beyond_data: bool) -> str:
+    """With ``prior_clean_beyond_data``, the configured assumption may only stretch data the
+    short window actually saw: when even the short window is longer than the data, nothing
+    shows the rate held, so the tier reads its windows as ``prior_clean``. A 5-minute fixture
+    keeps the configured assumption for the 1h/5m tier and uses ``prior_clean`` from the
+    6h/30m tier on.
+    """
+    if prior_clean_beyond_data and parse_duration(tier.short) > data_end - data_start:
+        return "prior_clean"
+    return assumption
+
+
 def evaluate_ladder(samples: tuple[tuple[datetime, bool], ...], data_start: datetime, data_end: datetime,
-                    ladder: tuple[LadderTier, ...], objective: float, assumption: str) -> list[TierEvaluation]:
-    return [
-        TierEvaluation(
+                    ladder: tuple[LadderTier, ...], objective: float, assumption: str,
+                    prior_clean_beyond_data: bool = False) -> list[TierEvaluation]:
+    out = []
+    for t in ladder:
+        a = tier_assumption(t, data_start, data_end, assumption, prior_clean_beyond_data)
+        out.append(TierEvaluation(
             tier=t.tier, long_window=t.long, short_window=t.short, threshold=t.factor, action=t.action,
-            long=window_burn(samples, data_start, data_end, t.long, objective, assumption),
-            short=window_burn(samples, data_start, data_end, t.short, objective, assumption),
-        )
-        for t in ladder
-    ]
+            long=window_burn(samples, data_start, data_end, t.long, objective, a),
+            short=window_burn(samples, data_start, data_end, t.short, objective, a),
+        ))
+    return out
