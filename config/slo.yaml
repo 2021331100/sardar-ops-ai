@@ -80,6 +80,11 @@ long_window:                  # R8: 72 h of 1-minute counters (Part II fixtures,
       budgeting_method: occurrences
       min_requests: 100
 
+simulation:                   # post-remediation telemetry (adapters/metrics/sim_telemetry.py)
+  baseline_error_rate: 0.0007     # healthy steady state: statement 18 / 25,758 = 0.07%
+  storm_min_error_rate: 0.05      # with a retry policy, at or above this rate the overload outlives the cause
+  down_error_rate: 1.0            # a value already tried and recorded as broken: fully down
+
 burn_rate_ladder:             # long AND short window must both burn
   - { tier: 1, long: 1h,  short: 5m,  factor: 14.4, action: page }
   - { tier: 2, long: 6h,  short: 30m, factor: 6,    action: page }
