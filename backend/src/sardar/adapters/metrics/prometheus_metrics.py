@@ -23,6 +23,7 @@ from typing import Any
 import httpx
 
 from sardar.adapters.resilience import BreakerOpen, CircuitBreaker
+from sardar.adapters.resilience import breaker as shared_breaker
 from sardar.domain.slo.export import selector
 from sardar.domain.types import MetricSample, RequestObservation
 
@@ -47,7 +48,8 @@ class PrometheusMetrics:
         self.fallback = fallback_requests          # anything with .requests(run_id, start, end, service)
         self.step = step_seconds
         self.collector_job = collector_job
-        self.breaker = breaker or CircuitBreaker("metrics.prometheus", failure_threshold=3, reset_seconds=30)
+        # shared registry, so an open breaker shows in /ready and /platform/status "degraded"
+        self.breaker = breaker or shared_breaker("metrics.prometheus", failure_threshold=3, reset_seconds=30)
         self._client = client or httpx.Client(timeout=timeout)
         self._seen: dict[tuple[str, str, str], MetricSample] = {}
 
