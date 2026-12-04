@@ -63,6 +63,7 @@ class SqliteChangeSource:
         self, run_id: str, start: datetime, end: datetime, sources: list[str] | None = None
     ) -> list[ChangeEvent]:
         # changes after `end` are returned too: ranking rules them out with a reason
+        self._last_run = run_id  # searched_sources() then answers for the run just queried
         rows = self._query(
             "WHERE run_id = ? AND (at IS NULL OR at >= ?) ORDER BY at, id", (run_id, iso(start))
         )
@@ -84,13 +85,12 @@ class SqliteChangeSource:
         return self._query("WHERE path = ? ORDER BY at, id", (path,))
 
     def searched_sources(self) -> list[str]:
-        if self.run_id is None:
+        run_id = self.run_id or getattr(self, "_last_run", None)
+        if run_id is None:
             return []
         conn = connect(self.db_path)
         try:
-            row = conn.execute(
-                "SELECT sources_json FROM run_sources WHERE run_id = ?", (self.run_id,)
-            ).fetchone()
+            row = conn.execute("SELECT sources_json FROM run_sources WHERE run_id = ?", (run_id,)).fetchone()
         finally:
             conn.close()
         return json.loads(row[0]) if row else []

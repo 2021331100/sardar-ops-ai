@@ -1,11 +1,14 @@
-"""Attribute stage (owner: Omi): read evidence through the ports, attribute, record the result.
+"""Attribute stage (owner: Omi): read evidence through the ports, attribute, return the events.
 
-Ports come in through the constructor. State changes go only through the
-``IncidentCommand`` driving port, so the stage never writes incident state itself.
+Follows the pipeline runner rules (CONTRACTS.md §4): the stage never writes events or
+changes status itself. It returns ``cause_attributed`` / ``cause_declined``,
+``injection_flagged`` and ``guardrail_triggered`` events, and the runner records them and
+moves the incident to ATTRIBUTED or NEEDS_REVIEW from ``ctx.attribution.verdict``.
 """
 
 from __future__ import annotations
 
+import importlib
 from datetime import timedelta
 
 from sardar.domain.attribution.classify import expected_metrics
@@ -13,19 +16,15 @@ from sardar.domain.attribution.enrich import enrich
 from sardar.domain.attribution.rank import ATTRIBUTED
 from sardar.domain.attribution.service import REQUEST_COUNTER, AttributionInputs, attribute
 from sardar.domain.codec import to_jsonable
-from sardar.domain.events import EventType
-from sardar.domain.ports import (
-    ChangeEventSource,
-    IncidentCommand,
-    LogQuery,
-    MetricsQuery,
-    Reasoning,
-    TraceQuery,
-)
-from sardar.domain.types import MetricSample, PipelineContext, StageResult, Status
+from sardar.domain.events import DomainEvent, EventType
+from sardar.domain.pipeline import stage_event
+from sardar.domain.ports import ChangeEventSource, LogQuery, MetricsQuery, Reasoning, TraceQuery
+from sardar.domain.types import MetricSample, PipelineContext, StageResult
 
 ACTOR = "sardar-attribution"
 ROLE = "agent"
+# composition hook on the adapter side (the domain imports no adapter module directly)
+WIRING = "sardar.adapters.reasoning.wiring:attribution_ports"
 
 
 class AttributeStage:
@@ -36,7 +35,6 @@ class AttributeStage:
         logs: LogQuery,
         traces: TraceQuery,
         changes: ChangeEventSource,
-        command: IncidentCommand | None = None,
         metrics: MetricsQuery | None = None,
         config: dict | None = None,
         reasoning: Reasoning | None = None,
@@ -44,16 +42,24 @@ class AttributeStage:
         self.logs = logs
         self.traces = traces
         self.changes = changes
-        self.command = command
         self.metrics = metrics
         self.config = config or {}
         self.reasoning = reasoning
+
+    @classmethod
+    def from_services(cls, services) -> AttributeStage:
+        module, _, attr = WIRING.partition(":")
+        ports = getattr(importlib.import_module(module), attr)(services)
+        return cls(**ports)
 
     def _metric_names(self) -> list[str]:
         names = {REQUEST_COUNTER}
         for mode in ("pool_overflow", "host_ejection", "retry_exhausted", "rate_limited"):
             names.update(expected_metrics(mode))
         return sorted(names)
+
+    def _event(self, type_: str, payload: dict) -> DomainEvent:
+        return stage_event(type_, payload, actor=ACTOR, role=ROLE)
 
     def run(self, ctx: PipelineContext) -> StageResult:
         run = ctx.run
@@ -66,10 +72,11 @@ class AttributeStage:
             for name in self._metric_names():
                 samples.extend(self.metrics.series(run.id, name, {}, start, end))
 
+        changes = self.changes.list_changes(run.id, lookback, end)
         inputs = AttributionInputs(
             spans=self.traces.search(run.id, start, end),
             logs=self.logs.search(run.id, start, end),
-            changes=self.changes.list_changes(run.id, lookback, end),
+            changes=changes,
             metrics=samples,
             window_end=end,
             sources_searched=self.changes.searched_sources(),
@@ -84,37 +91,21 @@ class AttributeStage:
         guardrail_events: list[dict] = []
         if self.reasoning is not None:
             served = {r.id for r in [*inputs.spans, *inputs.logs, *inputs.changes, *inputs.metrics]}
-            cause_change = next(
-                (c for c in inputs.changes if att.cause and c.id == att.cause.change_event_id), None
-            )
+            cause_change = next((c for c in changes if att.cause and c.id == att.cause.change_event_id), None)
             att, guardrail_events = enrich(att, self.reasoning, served.__contains__, cause_change)
         ctx.attribution = att
 
-        incident = ctx.incident
-        if incident is not None and self.command is not None:
-            if incident.status in (Status.DETECTED, Status.RESOLVED, Status.NEEDS_REVIEW):
-                self.command.transition(incident.id, Status.ATTRIBUTING, "attribution started", ACTOR, ROLE)
-            for payload in guardrail_events:
-                self.command.record(incident.id, EventType.GUARDRAIL_TRIGGERED, ACTOR, ROLE, payload)
-            for ref, patterns in outcome.injection:
-                self.command.record(
-                    incident.id,
-                    EventType.INJECTION_FLAGGED,
-                    ACTOR,
-                    ROLE,
-                    {"evidence": to_jsonable(ref), "matched": patterns},
-                )
-            event = EventType.CAUSE_ATTRIBUTED if att.verdict == ATTRIBUTED else EventType.CAUSE_DECLINED
-            self.command.record(
-                incident.id,
-                event,
-                ACTOR,
-                ROLE,
-                {"attribution": to_jsonable(att), "missing_evidence": att.missing_evidence},
+        events = [self._event(EventType.GUARDRAIL_TRIGGERED, p) for p in guardrail_events]
+        events += [
+            self._event(EventType.INJECTION_FLAGGED, {"evidence": to_jsonable(ref), "matched": patterns})
+            for ref, patterns in outcome.injection
+        ]
+        verdict_event = EventType.CAUSE_ATTRIBUTED if att.verdict == ATTRIBUTED else EventType.CAUSE_DECLINED
+        events.append(
+            self._event(
+                verdict_event, {"attribution": to_jsonable(att), "missing_evidence": att.missing_evidence}
             )
-            to = Status.ATTRIBUTED if att.verdict == ATTRIBUTED else Status.NEEDS_REVIEW
-            self.command.transition(incident.id, to, att.narrative, ACTOR, ROLE)
-
+        )
         if att.verdict == ATTRIBUTED:
-            return StageResult(proceed=True, reason=att.narrative, events=[])
-        return StageResult(proceed=False, reason=f"{att.verdict}: operator review needed", events=[])
+            return StageResult(proceed=True, reason=att.narrative, events=events)
+        return StageResult(proceed=False, reason=f"{att.verdict}: operator review needed", events=events)

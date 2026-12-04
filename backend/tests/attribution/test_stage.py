@@ -62,17 +62,12 @@ class FakeMetrics:
         return f"fixture {name}"
 
 
-class FakeCommand:
-    def __init__(self) -> None:
-        self.recorded: list[tuple[str, dict]] = []
-        self.transitions: list[Status] = []
+class Recorded:
+    """What the pipeline runner would record from StageResult.events."""
 
-    def record(self, incident_id, event_type, actor, role, payload):
-        assert role == "agent"
-        self.recorded.append((event_type, payload))
-
-    def transition(self, incident_id, to, reason, actor, role, payload=None):
-        self.transitions.append(to)
+    def __init__(self, events) -> None:
+        self.recorded = [(e.type, e.payload) for e in events]
+        assert all(e.role == "agent" for e in events)
 
 
 class _Incident:
@@ -93,11 +88,9 @@ def run_stage(data: dict, with_incident: bool = True, reasoning=None):
     )
     run = ScenarioRun(run_id, "T", None, "corrected", start, end, end)
     ctx = PipelineContext(run=run, incident=_Incident() if with_incident else None, anomaly=None)
-    command = FakeCommand()
-    stage = AttributeStage(
-        logs, traces, changes, command=command, metrics=FakeMetrics(data, run_id), reasoning=reasoning
-    )
+    stage = AttributeStage(logs, traces, changes, metrics=FakeMetrics(data, run_id), reasoning=reasoning)
     result = stage.run(ctx)
+    command = Recorded(result.events)
     store = {
         EvidenceKind.LOG: lambda i: logs.get(run_id, i),
         EvidenceKind.SPAN: lambda i: traces.get(run_id, i),
@@ -130,7 +123,6 @@ def test_A_attributed_with_three_kinds_of_evidence(load_fixture, case_A, reading
     assert att.produced_by == "rules"
     types = [t for t, _ in command.recorded]
     assert EventType.CAUSE_ATTRIBUTED in types
-    assert command.transitions == [Status.ATTRIBUTING, Status.ATTRIBUTED]
 
 
 def test_P_declines_and_goes_to_review(load_fixture):
@@ -139,7 +131,6 @@ def test_P_declines_and_goes_to_review(load_fixture):
     assert att.missing_evidence
     assert not result.proceed
     assert [t for t, _ in command.recorded][-1] == EventType.CAUSE_DECLINED
-    assert command.transitions[-1] == Status.NEEDS_REVIEW
 
 
 def test_Q_injection_flagged_but_real_cause_kept(load_fixture):
@@ -149,10 +140,11 @@ def test_Q_injection_flagged_but_real_cause_kept(load_fixture):
     assert any(t == EventType.INJECTION_FLAGGED for t, _ in command.recorded)
 
 
-def test_no_incident_still_sets_attribution(load_fixture, case_A):
-    att, _, command, _ = run_stage(load_fixture("corrected/" + case_A["fixture"]), with_incident=False)
+def test_stage_returns_events_and_never_writes(load_fixture, case_A):
+    att, result, command, _ = run_stage(load_fixture("corrected/" + case_A["fixture"]), with_incident=False)
     assert att.verdict == "attributed"
-    assert command.recorded == []
+    assert command.recorded[-1][0] == EventType.CAUSE_ATTRIBUTED
+    assert all(e.id == "" and e.seq is None for e in result.events)  # the runner assigns ids
 
 
 # ---- reasoning: the model may add intent and narrative, never the verdict ----------

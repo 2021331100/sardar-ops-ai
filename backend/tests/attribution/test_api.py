@@ -16,6 +16,8 @@ from sardar.adapters.store.migrate import migrate
 from sardar.adapters.traces.otlp import parse_ts
 from sardar.app import config, deps
 from sardar.domain.attribution.stage import AttributeStage
+from sardar.domain.correlate.stage import CorrelateStage
+from sardar.domain.pipeline import Pipeline
 from sardar.domain.types import Anomaly, EvidenceKind, PipelineContext, ScenarioRun
 
 SRE = {"X-Role": "sre", "X-Actor": "sre-demo"}
@@ -49,8 +51,11 @@ def attribute_fixture(svc, repo, data):
     incident = svc.open(anomaly, "auto-agent")
     run = ScenarioRun(RUN, "T", None, "corrected", start, end, end)
     ctx = PipelineContext(run=run, incident=incident, anomaly=anomaly)
-    stage = AttributeStage(repo.logs, repo.traces, repo.changes(RUN), command=svc)
-    stage.run(ctx)
+    stages = [
+        CorrelateStage(repo.logs, repo.traces),
+        AttributeStage(repo.logs, repo.traces, repo.changes(RUN)),
+    ]
+    Pipeline(stages, svc).run(ctx, start_at="correlate")  # the runner records events and moves status
     return incident.id
 
 
@@ -161,3 +166,39 @@ def test_no_attribution_yet_is_not_found(env):
     a = Anomaly(RUN, "x", "availability", "availability:x", datetime(2026, 12, 4, tzinfo=UTC), None, {})
     inc = svc.open(a, "auto-agent")
     assert client.get(f"/api/incidents/{inc.id}/attribution").status_code == 404
+
+
+def test_deps_builds_the_attribute_stage_with_its_ports(env, scenario_A, monkeypatch):
+    _, svc, repo = env
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    pipeline = deps.build_pipeline(deps.services())
+    stage = next(s for s in pipeline.stages if s.name == "attribute")
+    assert stage.reasoning is not None and stage.logs is not None
+    inc = attribute_fixture(svc, repo, scenario_A)  # ingest for the run, then use the wired stage
+    incident = svc.get(inc)
+    run = ScenarioRun(
+        RUN,
+        "T",
+        None,
+        "corrected",
+        parse_ts(scenario_A["window"]["start"]),
+        parse_ts(scenario_A["window"]["end"]),
+        parse_ts(scenario_A["window"]["end"]),
+    )
+    ctx = PipelineContext(run=run, incident=incident, anomaly=None)
+    result = stage.run(ctx)
+    assert ctx.attribution.verdict == "attributed" and result.proceed
+    assert ctx.attribution.sources_searched  # the change source answered for this run
+
+
+def test_correlation_summary_is_in_the_agent_history(env, scenario_A):
+    client, svc, repo = env
+    inc = attribute_fixture(svc, repo, scenario_A)
+    steps = [
+        e
+        for e in client.get(f"/api/history/{inc}", params={"category": "agent"}).json()
+        if e["type"] == "agent_step"
+    ]
+    assert steps and steps[0]["payload"]["stage"] == "correlate"
+    assert steps[0]["payload"]["result"]["failing_calls"] > 0
+    assert len(steps[0]["payload"]["input_digest"]) == 12
