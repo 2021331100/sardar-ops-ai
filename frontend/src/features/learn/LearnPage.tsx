@@ -42,14 +42,26 @@ function Latest({ run }: { run: CalibrationRun }) {
           { id: "expect", header: "Expected", cell: (c) => c.expect },
           { id: "verdict", header: "Verdict", cell: (c) => c.verdict },
           { id: "ok", header: "Result", cell: (c) => <Badge tone={c.correct ? "ok" : "sev1"}>{c.correct ? "correct" : "wrong"}</Badge> },
-          { id: "named", header: "Named", mono: true, cell: (c) => c.named?.join(" ") ?? "—" },
+          {
+            // an attribution names the object and field; a decline says why, so one column holds either
+            id: "named",
+            header: "Named, or why not",
+            cell: (c) => (
+              <div className="flex min-w-72 flex-col gap-0.5">
+                {c.named?.map((n) => (
+                  <span key={n} className="font-mono text-sm whitespace-nowrap">{n}</span>
+                ))}
+                {c.note && <span className="text-sm text-text-2">{c.note}</span>}
+                {!c.named?.length && !c.note && "—"}
+              </div>
+            ),
+          },
           { id: "cited", header: "Cited ids", numeric: true, cell: (c) => c.cited },
           {
             id: "unres",
             header: "Unresolved",
             cell: (c) => (c.unresolved.length ? <Mono>{c.unresolved.join(", ")}</Mono> : <span className="text-text-3">none</span>),
           },
-          { id: "note", header: "Note", cell: (c) => c.note || "—" },
         ]}
       />
     </div>

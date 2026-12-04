@@ -95,9 +95,10 @@ function Evidence({ refs, onOpen }: { refs: EvidenceRef[]; onOpen: (r: OpenRef) 
   if (!refs.length) return <span className="text-text-3">No evidence cited</span>;
   return (
     <span className="flex flex-wrap gap-2">
-      {refs.map((r) => (
+      {refs.map((r, i) => (
         <EvidenceLink
-          key={`${r.kind}:${r.id}`}
+          // the same record may be cited twice in different roles (a field signal and a discriminator)
+          key={`${r.kind}:${r.id}:${i}`}
           kind={r.kind}
           id={r.id}
           note={r.note}
@@ -164,7 +165,6 @@ export default function CauseTab({ incidentId }: { incidentId: string }) {
 
       <Panel
         title="Decision"
-        description={a.narrative || undefined}
         actions={
           <div className="flex gap-2">
             <Button size="sm" variant="primary" onClick={() => setReview("confirm")}
@@ -181,6 +181,7 @@ export default function CauseTab({ incidentId }: { incidentId: string }) {
           </div>
         }
       >
+        {a.narrative && <p className="mb-3 max-w-prose whitespace-pre-line text-text-2">{a.narrative}</p>}
         <KeyValue
           items={[
             { label: "Verdict", value: <Badge tone={verdictTone[a.verdict]}>{verdictLabel[a.verdict]}</Badge> },
