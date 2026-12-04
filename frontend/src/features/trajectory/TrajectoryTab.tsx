@@ -202,7 +202,7 @@ export default function TrajectoryTab({ incidentId }: { incidentId: string }) {
             { id: "guard", header: "Guard", mono: true, cell: (g) => g.guard },
             { id: "reason", header: "Reason", cell: (g) => g.reason },
             { id: "model", header: "Model", cell: (g) => (g.model ? <Mono>{g.model}</Mono> : "—") },
-            { id: "at", header: "At", cell: (g) => <Timestamp value={g.recorded_at} format="time" /> },
+            { id: "at", header: "At", cell: (g) => <Timestamp value={g.recorded_at} /> },
           ]}
         />
       </Panel>
