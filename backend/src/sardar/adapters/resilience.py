@@ -110,3 +110,30 @@ class RetryBudget:
                 self._retries += 1
                 return True
             return False
+
+
+# ---------------------------------------------------------------- shared registry (step 4)
+# Adapters ask for a breaker by name so every instance of an adapter shares one breaker per process, and
+# /api/platform/status can list them all. Names: "reasoning.llm", "metrics.prometheus", "logs.loki" ...
+
+_breakers: dict[str, CircuitBreaker] = {}
+_registry_lock = threading.Lock()
+
+
+def breaker(name: str, failure_threshold: int = 3, reset_seconds: float = 30.0) -> CircuitBreaker:
+    with _registry_lock:
+        if name not in _breakers:
+            _breakers[name] = CircuitBreaker(name, failure_threshold, reset_seconds)
+        return _breakers[name]
+
+
+def breaker_snapshots() -> list[dict]:
+    with _registry_lock:
+        items = list(_breakers.values())
+    return [b.snapshot() for b in sorted(items, key=lambda b: b.name)]
+
+
+def reset_registry() -> None:
+    """Tests only."""
+    with _registry_lock:
+        _breakers.clear()
