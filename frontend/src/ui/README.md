@@ -34,7 +34,7 @@ import { Panel, Table, SeverityBadge, StatusBadge, Timestamp, Button } from "../
 | `DiffValue` | `200 → 20`; পুরনো মান ধূসর, strike-through নয় |
 | `Timestamp` | পর্দায় BST `03 Dec 02:01:00 BST`, hover-এ UTC + "22 min ago"। **`now`-এ sim clock (`ScenarioRun.sim_now`) দাও**, browser-এর ঘড়ি নয় |
 | `Mono` | ID, commit, field path, query |
-| `Tooltip` | portal-এ render হয়, scroll করা table-এ কাটা পড়ে না। `side`: top (default) · bottom, জায়গা না থাকলে উল্টো দিকে যায় · right (icon-only navigation-এর জন্য) |
+| `Tooltip` | portal-এ render হয়, scroll করা table-এ কাটা পড়ে না। `side`: top (default) · bottom · right · left। right/left trigger-এর পাশে, vertically centered (icon-only navigation-এর জন্য)। যে দিকেই হোক, জায়গা না থাকলে উল্টো দিকে যায় |
 | `Dialog`, `ConfirmDialog`, `Drawer` | Esc, focus trap, focus ফেরত। `ConfirmDialog`-এ কারণ লেখা বাধ্যতামূলক (default), `onConfirm(reason)` |
 | `Field`, `Input`, `Textarea`, `Select` | `Field` label/hint/error দেয় আর control-কে id ও aria যুক্ত করে |
 | `Checkbox` | native checkbox আর তার label (accent রঙে): `label`, `onChange(checked)`, `hint`, `mono` (rule id-র জন্য)। নিজে `<input type="checkbox">` লিখবে না |
