@@ -4,17 +4,23 @@ One page for the judges. Owner: Omi. Details: [ADR-0004](adr/0004-guardrails-out
 
 ## The short version
 
-Rules decide; the model explains and investigates. The verdict (attributed, declined, needs a human choice), the cause, the ranking and every decision to decline come from deterministic code. The model adds the intent wording, the narrative and the agent's choice of which read tool to call next. Every model answer passes code-level guardrails before anything uses it, and a human confirms every attribution.
+Rules decide; the model reads, explains and investigates. The verdict (attributed, declined, needs a human choice), the cause, the ranking and every decision to decline come from deterministic code. The model does the four jobs of statement section 7 that a rule cannot: it reads log lines no rule recognises, judges the intent of the cause change, re-reads the owner from the dependency graph, and writes the narrative. It also chooses which read tool the agent calls next. The model can stop a cause from being named (an owner disagreement goes to a human), but it can never name one. Every model answer passes code-level guardrails before anything uses it, and a human confirms every attribution.
 
 ## Which model, for what
 
 | Task | Model | Input | Output (JSON schema, `domain/agent/tasks.py`) |
 |---|---|---|---|
+| `classify_log` | `claude-haiku-5-5` | a failing log line that has no response flag and that no text rule recognises (at most `model_log_lines` per incident, one per distinct text; lines the rules already cite are not sent) | `failure_mode` (a known mode or unknown), reason, the cited line |
+| `attribute` (second reader) | `claude-sonnet-5-5` | the rules' candidates, the dependency graph from the spans (caller, callee, calls, failing), every service seen; not the rules' own caller and callee | verdict, change id, `caller`, `callee`, `uninvolved`, owner reasoning |
 | `assess_intent` | `claude-sonnet-5-5` | the cause change: diff, commit message, author, timing, emergency record | `intent` (mistake, deliberate_mitigation, unknown), reason, cited evidence ids, ambiguities |
 | `narrate` | `claude-sonnet-5-5` | the rules attribution, evidence ids, missing evidence | 3 to 5 lines for the on-call engineer, unknowns, cited ids |
 | `plan_step` (agent) | `claude-sonnet-5-5` | goal, rules attribution, offered tools, last 8 steps, known evidence ids, autonomy | one tool, its arguments, reasoning, cited ids |
 
-`classify_log` (`claude-haiku-5-5`) and `attribute` have schemas and adapters, but the pipeline does not call them yet: the rules recognise every log flag in the fixtures.
+What each reading does (`domain/attribution/model_reading.py`):
+
+- **Unfamiliar log line (`classify_log`).** The text rules map only wording with one meaning, such as `reset reason: overflow`. "Connection termination" has two meanings: the mesh's circuit breaker closing the connection, or the upstream crashing. So the rules leave it to the model. The answer must pass the output guardrail: a known mode, valid JSON, every cited id in the store, and the line it read among them. If it matches the rules' failure mode, it is added to the cause as model-produced evidence ("read by the model, not by a rule"), which the Cause tab shows. If it reads a different mode, or answers unknown, the line is kept for manual review in the unknowns, and the verdict is left alone: one line does not outweigh the counters and spans.
+- **Owner (`attribute`).** The rules decide the owner. The model then reads the graph on its own and names the caller, the callee and the services not involved, such as the sibling `kyc-service` in I, M and Q. If it agrees, the cause carries "model agrees: caller …, callee …; not involved: …". If it disagrees (another callee, another caller, the owner called uninvolved, or the top candidate not supported), no cause is named: the verdict becomes `needs_choice`, both readings go to `missing_evidence` and the narrative, and the incident goes to NEEDS_REVIEW.
+- **No model.** With no key, or on the rules fallback, neither reading runs: a rules answer only repeats the rules, so it is never counted as agreement.
 
 Commit messages, PR text, log lines and span attributes are untrusted. They reach the prompt only inside `<untrusted_data>` blocks, and the system prompt forbids following instructions found there.
 
@@ -22,7 +28,7 @@ Commit messages, PR text, log lines and span attributes are untrusted. They reac
 
 | Decision | Code |
 |---|---|
-| Failure mode from `response_flags` × reporter; when a mesh limit (UO) starts before the upstream's own 503s, the limit is the mode and the 503s its aftermath (scenario M) | `domain/attribution/classify.py` |
+| Failure mode from `response_flags` × reporter, and from log text only where the wording has one meaning; when a mesh limit (UO) starts before the upstream's own 503s, the limit is the mode and the 503s its aftermath (scenario M) | `domain/attribution/classify.py` |
 | Whether a change can cause that mode (mechanism, object, direction) | `domain/attribution/mechanism.py` |
 | Ranking, ruled-out list, decline when evidence is missing | `domain/attribution/rank.py`, `service.py` |
 | What the agent may do: only read tools run; proposals go to a human and the safety chain | `domain/agent/loop.py` |
@@ -41,7 +47,7 @@ Every rejection writes `guardrail_triggered` with the layer, the guard and the r
 
 ## When the model is unavailable
 
-No key, an open circuit breaker, a timeout, an outage or a refusal switches to the rules adapter. The attribution's unknowns record `model unavailable, rules fallback used: rules (AI_UNAVAILABLE: <reason>)` and the Cause tab shows a banner. The verdict and the cause are the same in both modes, because they never came from the model. A malformed answer is not hidden: it is rejected by the output guardrail and recorded.
+No key, an open circuit breaker, a timeout, an outage or a refusal switches to the rules adapter. The attribution's unknowns record `model unavailable, rules fallback used: rules (AI_UNAVAILABLE: <reason>)` and the Cause tab shows a banner. The cause is the same in both modes, because it never comes from the model. The one difference runs the safe way: with the model on, an owner disagreement can withhold the cause and send the incident to a human; with the model off, there is no second reading, and the attribution says so. A malformed answer is not hidden: it is rejected by the output guardrail and recorded.
 
 ## Measured, not estimated
 

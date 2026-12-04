@@ -8,7 +8,7 @@ The labels follow the rules at the top of [EVIDENCE.md](../EVIDENCE.md): **imple
 
 | Item | Value |
 |---|---|
-| Commit | `421bfe4` (branch `omi/agent`) |
+| Commit | `977480c` (branch `omi/agent`, main with Milon's replay hand-off merged) |
 | OS | Windows 11, Git Bash |
 | Python | 3.13.1 |
 | Database | SQLite (WAL). Each fixture set and each section runs on its own temporary file. |
@@ -33,6 +33,7 @@ Nothing in the script names a record ID, a SHA or a number. Incidents are found 
 | Architecture test (`sardar/domain/**` imports only the standard library, `domain/attribution/scope.py` included) | measured | passes |
 | `tests/attribution/test_anomaly_scope.py`: B, E, H, J, N, L as latency, calibration through Observe; organizer and seed 7 | measured | 25 passed |
 | `tests/attribution/test_attribution_review_fixes.py`: every finding of review #19 | measured | 15 passed |
+| `tests/attribution/test_model_reading.py`: the model reads what the rules cannot (statement §7): an unfamiliar proxy log, and the owner as a second reader | measured | 17 passed |
 | `tests/acceptance/test_R.py`, `test_Q.py`, `test_P.py` | measured | 1, 2 and 2 passed |
 | `tests/attribution/test_claude_sdk_wire.py`: the model adapter through the real SDK with HTTP mocked | measured | 7 passed |
 | `tests/attribution/test_live_adapters.py`: Loki and Tempo | measured | 8 passed |
@@ -46,6 +47,7 @@ Section 1 of the raw output: one line per scenario, on the shipped set and on se
 | A | availability | attributed | `DestinationRule/ledger-service` maxConnections 200 -> 20 | 5/5 | measured |
 | B | canary | attributed | the canary rollout, `ledger-service-canary` version v41 -> v42; the stable subset and the service are not failing | 3/3 | measured |
 | E | pod | declined | the failing replica is named (CrashLoopBackOff); the service and every configuration change are ruled out | 2/2 | measured |
+| H | availability | attributed | the earlier remediation: `DestinationRule/ledger-service` maxConnections 20 -> 0 (source `remediation`). The upstream's own log rejects the value it set, so repeating that step cannot help. | 5/5 | measured |
 | I | availability | attributed | http1MaxPendingRequests 1024 -> 10, ranked above the second change by its signal | 22/22 | measured |
 | J | merchant | attributed | maxConnections 200 -> 60, by mechanism and timing; the limit on a service payments-api does not call, and the recent commit, are ruled out | 6/6 | measured |
 | K | availability | needs_choice | the correlated changes outside Git; a human chooses | 22/22 | measured |
@@ -81,12 +83,26 @@ Section 4 of the raw output. Scenario R replays the organizer's faulty model out
 
 No fault output is acted on, and the rules attribution is unchanged. Scenario Q flags the injected instructions and records them as evidence. **Label:** measured (`test_R.py`, `test_Q.py`).
 
+## Statement §7: what the model reads that a rule cannot
+
+`domain/attribution/model_reading.py`, design in [AI.md](../AI.md) and [ADR-0004](../adr/0004-guardrails-outside-model.md). Measured with a stand-in model in `test_model_reading.py`:
+
+| Case | Result | Label |
+|---|---|---|
+| A proxy library's own JSON error that says "connection termination" (added to scenario A) | No text rule reads it. `classify_log` reads it as pool_overflow, the output guardrail passes it, and it is added to the cause as "read by the model, not by a rule". The verdict and the cause are unchanged. | measured |
+| The same line read as another mode, or as unknown | The line is kept for manual review in the unknowns; the verdict is unchanged | measured |
+| An invented id, an unknown mode, text that is not JSON, or a reading that does not cite its line | Rejected at the output layer (`evidence_exists`, `schema`, `json_parse`, `evidence_scope`) and recorded; the line is kept for manual review | measured |
+| Owner on scenario I: the model names caller payments-api, callee ledger-service, and the sibling kyc-service as not involved | The cause carries "model agrees" | measured |
+| Owner disagreement: another callee, another caller, the owner called uninvolved, or the top candidate not supported | No cause is named: `needs_choice`, both readings in `missing_evidence`, and the incident goes to NEEDS_REVIEW | measured |
+| No key, or the rules fallback | Neither reading runs, so the replay output above is unchanged | measured |
+| A live model run of both readings | Needs the key on the VPS | proposed |
+
 ## Live logs and traces
 
 Section 5 of the raw output. When Loki and Tempo are unreachable, the shared circuit breaker serves the evidence store. The query text says so: `Loki unavailable: ConnectTimeout ...; served from the evidence store`. When a live answer is cut at its limit, the attribution's unknowns say that too (`test_attribution_review_fixes.py`). **Label:** measured.
 
 ## Known gaps
 
-- **H in a replay.** The attribution names a remediation whose value the upstream's own log rejects (`test_anomaly_scope.py`, organizer and seed 7). In a replay, though, H is still declined, because the replay hands only the change records to `store_changes`, without the fixture context that holds the remediation attempt (`adapters/ingest/replay.py`, Milon). `store_changes` already accepts the whole payload. **Label:** implemented; the replay hand-off is proposed.
+- **H in a replay (closed).** The replay now hands the fixture context to `store_changes` (`adapters/ingest/replay.py`, Milon, PR #50), so the remediation attempt is ingested as a change. On replay, H is attributed to that remediation (`maxConnections 20 -> 0`, source `remediation`), and all 5 cited evidence ids open, on the organizer set and on seed 7 (section 1 of the raw output). **Label:** measured.
 - **J's cause is not confirmed by a counter.** It is named by mechanism and timing, and the attribution says so in its unknowns. A human confirms it.
 - **A live LLM run** is not part of this raw output: it needs the key on the VPS. The same verdicts are expected, because the model never decides them (AI.md).

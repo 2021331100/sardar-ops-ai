@@ -155,6 +155,7 @@ def section_tests() -> None:
     say("## 4. Guardrails, the bounded agent and the review fixes (R15, R16): automated checks")
     files = ["tests/acceptance/test_R.py", "tests/acceptance/test_Q.py", "tests/acceptance/test_P.py",
              "tests/attribution/test_attribution_review_fixes.py", "tests/attribution/test_anomaly_scope.py",
+             "tests/attribution/test_model_reading.py",
              "tests/attribution/test_claude_sdk_wire.py", "tests/attribution/test_live_adapters.py"]
     for f in files:
         p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f],

@@ -1,5 +1,5 @@
 # Omi evidence: Correlate, Attribute, Learn, guardrails
-generated 2026-12-04T17:07:22+00:00 at commit 421bfe4; Windows 11; Python 3.13.1
+generated 2026-12-04T18:50:34+00:00 at commit ee2ceb2; Windows 11; Python 3.13.1
 
 ## 1. Attribution on the production path (R2, R9, R10)
 replay -> worker -> Observe -> Correlate -> Attribute; reasoning by rules (no key); every cited log, span
@@ -10,7 +10,7 @@ scenario | anomaly | status | verdict | mode | cause | ruled out | evidence open
 A | availability | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (git) | 2 | 5/5 | log LOG-A2 refers to trace tr-a02, which has no spans (sampled out or broken traceparent)
 B | canary | AWAITING_APPROVAL | attributed | upstream_error | DestinationRule/ledger-service-canary subsets[canary].labels.version v41->v42 (git) | 1 | 3/3 | every failing call to ledger-service is on its canary subset (2 span(s), 0 log line(s)); stable traffic to ledger-service does not fail
 E | pod | NEEDS_REVIEW | declined | - | - | 1 | 2/2 | no configuration change is the cause: the failures are confined to pod payments-api-7d9f8c6b5-x4k2p (CrashLoopBackOff: Back-off restarting failed c...
-H | availability | NEEDS_REVIEW | declined | host_ejection | - | 1 | 1/1 | no change on ledger-service touches a field that can cause host_ejection
+H | availability | AWAITING_APPROVAL | attributed | host_ejection | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 20->0 (remediation) | 1 | 5/5 | log LOG-H2 has no trace_id; only request_id h-0002-7f3c is available
 I | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.http.http1MaxPendingRequests 1024->10 (git) | 4 | 22/22 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
 J | merchant:M-1007 | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->60 (git) | 5 | 6/6 | failures are confined to merchant M-1007 (merchant burn 1000.0x over 5m, 1000.0x over 1h: tier 1 threshold 14.4x crossed for M-1007 only; the aggre...
 K | availability:ledger-service | NEEDS_REVIEW | needs_choice | upstream_error | - | 4 | 22/22 | cause lies outside the mesh configuration (503 with no flag at both reporters: the upstream itself returned the error; no mesh setting produces this)
@@ -32,7 +32,7 @@ scenario | anomaly | status | verdict | mode | cause | ruled out | evidence open
 A | availability | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (git) | 2 | 5/5 | log LOG-A2 refers to trace tr-a02, which has no spans (sampled out or broken traceparent)
 B | canary | AWAITING_APPROVAL | attributed | upstream_error | DestinationRule/ledger-service-canary subsets[canary].labels.version v41->v42 (git) | 1 | 3/3 | every failing call to ledger-service is on its canary subset (2 span(s), 0 log line(s)); stable traffic to ledger-service does not fail
 E | pod | NEEDS_REVIEW | declined | - | - | 1 | 2/2 | no configuration change is the cause: the failures are confined to pod payments-api-7d9f8c6b5-x4k2p (CrashLoopBackOff: Back-off restarting failed c...
-H | availability | NEEDS_REVIEW | declined | host_ejection | - | 1 | 1/1 | no change on ledger-service touches a field that can cause host_ejection
+H | availability | AWAITING_APPROVAL | attributed | host_ejection | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 20->0 (remediation) | 1 | 5/5 | log LOG-H2 has no trace_id; only request_id h-0002-7f3c is available
 I | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.http.http1MaxPendingRequests 1024->10 (git) | 4 | 22/22 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
 J | merchant:M-1007 | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->60 (git) | 5 | 6/6 | failures are confined to merchant M-1007 (merchant burn 1000.0x over 5m, 1000.0x over 1h: tier 1 threshold 14.4x crossed for M-1007 only; the aggre...
 K | availability:ledger-service | NEEDS_REVIEW | needs_choice | upstream_error | - | 4 | 22/22 | cause lies outside the mesh configuration (503 with no flag at both reporters: the upstream itself returned the error; no mesh setting produces this)
@@ -64,6 +64,7 @@ tests/acceptance/test_Q.py: .. [100%]
 tests/acceptance/test_P.py: .. [100%]
 tests/attribution/test_attribution_review_fixes.py: ............... [100%]
 tests/attribution/test_anomaly_scope.py: ......................... [100%]
+tests/attribution/test_model_reading.py: ................. [100%]
 tests/attribution/test_claude_sdk_wire.py: ....... [100%]
 tests/attribution/test_live_adapters.py: ........ [100%]
 

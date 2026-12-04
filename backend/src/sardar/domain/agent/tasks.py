@@ -58,6 +58,11 @@ TASK_SCHEMAS: dict[str, dict] = {
             "verdict": {"type": "string", "enum": ["attributed", "declined", "needs_choice"]},
             "change_event_id": {"type": ["string", "null"]},
             "owner_reasoning": {"type": "string"},
+            # the second reading of the dependency graph (statement section 7): who fails, who is constrained,
+            # and which services are not involved, by their exact names from the input
+            "caller": {"type": ["string", "null"]},
+            "callee": {"type": ["string", "null"]},
+            "uninvolved": _LIST,
             "ruled_out": {"type": "array", "items": {
                 "type": "object", "required": ["description", "reason"],
                 "properties": {"description": {"type": "string"}, "reason": {"type": "string"},
@@ -107,12 +112,18 @@ TASK_SCHEMAS: dict[str, dict] = {
 UNTRUSTED_KEYS = {"message", "commit_message", "pr_text", "log_line", "text", "body", "attributes"}
 
 _INSTRUCTIONS = {
-    "classify_log": "Classify which mesh failure mode this proxy log line describes.",
+    "classify_log": ("Classify which mesh failure mode this log line describes. The rules could not read it. "
+                     "Proxy libraries word the same event differently: decide whether the mesh itself refused or "
+                     "closed the request (pool_overflow, host_ejection, rate_limited, retry_exhausted, deadline) "
+                     "or the upstream failed on its own (upstream_error, upstream_reset). Cite the log id you were "
+                     "given. Answer unknown when the line does not say enough."),
     "assess_intent": ("Judge whether this configuration change was a mistake or a deliberate mitigation, "
                       "using the diff, the commit message, the author, and the timing. A prefix such as "
                       "'hotfix' is a hint, not proof; the declared emergency pattern is given separately."),
-    "attribute": ("Given the ranked candidates produced by rules and the correlation bundle, say whether "
-                  "the top candidate is supported, which owner is affected, and what is still unknown. "
+    "attribute": ("Given the ranked candidates produced by rules and the dependency graph read from the spans, "
+                  "say whether the top candidate is supported and what is still unknown. Read the graph yourself: "
+                  "name the caller (the service whose requests fail), the callee (the service whose limit or "
+                  "failure constrains them) and every service in 'services' that is not involved. "
                   "Services with similar names are different entities unless their labels match exactly."),
     "plan_step": ("You are investigating one incident step by step. Choose exactly one tool from 'tools' and "
                   "its args. Read tools return evidence; call propose_attribution or propose_plan when the "
