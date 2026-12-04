@@ -12,6 +12,7 @@ from typing import Any
 
 from sardar.adapters.logs.evidence import EvidenceRepo
 from sardar.adapters.reasoning.factory import make_reasoning
+from sardar.adapters.reasoning.learning_store import LearningStore
 from sardar.app.config import REPO_ROOT, load_yaml
 
 # Milon's per-run metric store (MetricsQuery); without it attribution runs on traces and logs
@@ -33,9 +34,10 @@ def attribution_ports(services: Any) -> dict[str, Any]:
     agent_cfg = load_yaml("agent")
     choice = str(load_yaml("adapters").get("ports", {}).get("reasoning", "rules"))
     metrics_cls = _optional(METRICS_QUERY)
+    logs, traces = live_evidence(repo)
     return {
-        "logs": repo.logs,
-        "traces": repo.traces,
+        "logs": logs,
+        "traces": traces,
         "changes": repo.changes(),
         "metrics": metrics_cls(services.store.db_path) if metrics_cls is not None else None,
         "config": agent_cfg.get("attribution", {}),
@@ -45,7 +47,50 @@ def attribution_ports(services: Any) -> dict[str, Any]:
         "allowed_tools": allowed_agent_tools(agent_cfg),
         "stop_reason": lambda incident_id: takeover_reason(services.store, incident_id),
         "autonomy": lambda incident_id: _autonomy(services, incident_id),
+        "learned_rules": LearningStore(services.store.db_path).rules,
+        "allowed_actions": allowed_plan_actions(agent_cfg),
+        "prior_proposals": lambda incident_id: prior_proposals(services.store, incident_id),
     }
+
+
+def live_evidence(repo: EvidenceRepo) -> tuple[Any, Any]:
+    """Logs and traces from config/adapters.yaml: the evidence store, or Loki / Tempo in front of it."""
+    ports = load_yaml("adapters").get("ports", {}) or {}
+    logs, traces = repo.logs, repo.traces
+    if ports.get("logs") == "loki":
+        from sardar.adapters.logs.loki import LokiLogQuery
+
+        logs = LokiLogQuery(fallback=repo.logs)
+    if ports.get("traces") == "tempo":
+        from sardar.adapters.traces.tempo import TempoTraceQuery
+
+        traces = TempoTraceQuery(fallback=repo.traces)
+    return logs, traces
+
+
+def allowed_plan_actions(agent_cfg: dict) -> list[str]:
+    """Actions a proposed plan may name: the recovery ladder and the write tools.
+
+    Naming one is only a proposal; whether it runs is decided by the safety chain.
+    """
+    per_action = (agent_cfg.get("autonomy", {}) or {}).get("per_action", {}) or {}
+    write = (agent_cfg.get("tools", {}) or {}).get("write", []) or []
+    return sorted({*per_action, *write})
+
+
+def prior_proposals(store: Any, incident_id: str) -> list[str]:
+    """Digests of proposals the agent already handed over on this incident (identical-plan budget)."""
+    from sardar.domain.agent.loop import PROPOSE_TOOLS, proposal_key
+
+    out = []
+    for event in store.history(incident_id):
+        p = event.payload
+        if event.type != "agent_step" or p.get("stage") != "agent" or p.get("tool") not in PROPOSE_TOOLS:
+            continue
+        if any(g.get("verdict") == "reject" for g in p.get("guardrails", [])):
+            continue  # a rejected answer was never handed over
+        out.append(proposal_key(p["tool"], p.get("args") or {}))
+    return out
 
 
 def _policy(services: Any) -> Any | None:
@@ -88,5 +133,5 @@ def takeover_reason(store: Any, incident_id: str) -> str | None:
 
 
 def correlation_ports(services: Any) -> dict[str, Any]:
-    repo = EvidenceRepo(services.store.db_path)
-    return {"logs": repo.logs, "traces": repo.traces}
+    logs, traces = live_evidence(EvidenceRepo(services.store.db_path))
+    return {"logs": logs, "traces": traces}

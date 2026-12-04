@@ -15,6 +15,16 @@ from sardar.adapters.traces.otlp import (
 )
 
 
+def enum_name(value, table: dict[int, str], prefix: str, default: str) -> str:
+    """OTLP/JSON enums arrive as numbers (the spec) or as names (protobuf JSON, e.g. Tempo)."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, int) or (isinstance(value, str) and value.isdigit()):
+        return table.get(int(value), default)
+    name = str(value).upper().removeprefix(prefix)
+    return name if name in table.values() else default
+
+
 def from_fixture_span(rec: dict, run_id: str) -> dict:
     return {
         "id": rec["id"],
@@ -44,8 +54,10 @@ def from_otlp_traces(payload: dict, run_id: str) -> list[dict]:
                     "span_id": sp["spanId"],
                     "parent_span_id": sp.get("parentSpanId") or None,
                     "service": service,
-                    "kind": SPAN_KIND.get(int(sp.get("kind", 0)), "UNSPECIFIED"),
-                    "status_code": STATUS_CODE.get(int(sp.get("status", {}).get("code", 0)), "UNSET"),
+                    "kind": enum_name(sp.get("kind"), SPAN_KIND, "SPAN_KIND_", "UNSPECIFIED"),
+                    "status_code": enum_name(
+                        (sp.get("status") or {}).get("code"), STATUS_CODE, "STATUS_CODE_", "UNSET"
+                    ),
                     "attributes": {**attrs, "span.name": sp.get("name"),
                                    "start_unix_nano": sp.get("startTimeUnixNano")},
                 })

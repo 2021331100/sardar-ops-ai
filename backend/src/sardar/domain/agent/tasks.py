@@ -78,6 +78,20 @@ TASK_SCHEMAS: dict[str, dict] = {
             "evidence": _EVIDENCE,
         },
     },
+    # a plan answered directly in the organizer's plan shape instead of a plan_step tool call;
+    # the loop checks it as a propose_plan with "action" against the action allowlist
+    "plan_proposal": {
+        "type": "object",
+        "required": ["action", "target", "evidence", "idempotency_key"],
+        "properties": {
+            "incident_id": {"type": "string"},
+            "ladder_level": {"type": "string"},
+            "action": {"type": "string", "minLength": 1},
+            "target": {"type": "string", "minLength": 1},
+            "evidence": _EVIDENCE,
+            "idempotency_key": {"type": "string", "minLength": 1},
+        },
+    },
     "narrate": {
         "type": "object",
         "required": ["narrative", "unknowns", "evidence"],
