@@ -185,10 +185,29 @@ def worker_settings() -> dict[str, float]:
 def extra_job_handlers() -> tuple[dict[str, Callable], list[Callable]]:
     handlers: dict[str, Callable] = {}
     periodic: list[Callable] = []
-    for module in JOB_MODULES:
+    # adapters.yaml `worker.job_modules` adds modules (tests and chaos drills); the owned ones always load
+    configured = load_yaml("adapters").get("worker", {}) or {}
+    for module in (*JOB_MODULES, *(configured.get("job_modules") or [])):
         mod = _optional(module)
         if mod is None:
             continue
         handlers.update(getattr(mod, "JOB_HANDLERS", {}) or {})
         periodic.extend(getattr(mod, "PERIODIC", []) or [])
     return handlers, periodic
+
+
+# ---------------------------------------------------------------- fail-closed (step 4, statement §14C)
+
+def require_writable() -> None:
+    """Call first in every endpoint that changes state (actions, approvals, PATCH, reopen ...).
+
+    Remediation must not run when the platform cannot record what it did: if the store or its audit trail
+    cannot take a write, refuse with DEGRADED_READ_ONLY (503). Reads keep working.
+    """
+    from sardar.domain.errors import DegradedReadOnly
+
+    if not store().healthy():
+        raise DegradedReadOnly(
+            "Read-only degraded mode: the state store cannot take writes",
+            detail="analysis and history stay readable; actions, approvals and closures are refused until it recovers",
+        )

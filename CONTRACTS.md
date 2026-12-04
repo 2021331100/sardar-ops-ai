@@ -296,6 +296,12 @@ class RunCatalog(Protocol):      # Milon implement করবে (scenario_runs);
 - **অন্যের handler-এর জায়গা (এই path-এ বানালেই worker নিজে তুলে নেবে, কাউকে `deps.py` ধরতে হবে না):** `backend/src/sardar/adapters/remediation/jobs.py` → `JOB_HANDLERS: dict[str, Callable[[dict, Services], None]]`, `PERIODIC: list[Callable[[Services], None]]` (যেমন `check_timeouts`, heartbeat-এর সাথে প্রতি ৫ সেকেন্ডে চলে)। Handler নেই এমন topic queue-তে থেকে যায়, হারায় না।
 - `RunCatalog` adapter-এর জায়গা: `backend/src/sardar/adapters/ingest/runs.py` → `class RunCatalogAdapter(store)` (Milon)।
 
+### Reliability (R17, §14A/§14C) — সবার জন্য
+- **Fail-closed:** state বদলায় এমন প্রতিটা endpoint (actions, approvals, attribution confirm/correct, PATCH, reopen, kill switch, autonomy) শুরুতেই `from sardar.app.deps import require_writable; require_writable()` ডাকবে। Store-এ write lock না পেলে `DEGRADED_READ_ONLY` (503); read endpoint-এ ডাকবে না।
+- **Circuit breaker:** বাইরের dependency (LLM, git, telemetry source) `from sardar.adapters.resilience import breaker; breaker("llm").call(fn)` দিয়ে ডাকবে। একই নামে একটাই breaker; খোলা থাকলে `/ready`, `/platform/status`-এর `degraded`-এ নাম দেখা যায়।
+- `/ready`: 503 শুধু store পড়া না গেলে বা migration বাকি থাকলে (nginx তখন instance বাদ দেয়)। Worker বন্ধ, breaker খোলা, store read-only → 200, কিন্তু `degraded: ["worker" | "store_read_only" | <breaker name>]`, `read_only: bool`।
+- Drill: `make kill-worker`, `make kill-8001`, `make chaos-db-lock`, `make test-chaos`। Test-এর জন্য বাড়তি job module: `adapters.yaml` → `worker.job_modules: [...]`।
+
 Stage class-এর জায়গা: `domain/slo/stage.py: CollectStage, ObserveStage` (Milon) · `domain/correlate/stage.py: CorrelateStage`, `domain/attribution/stage.py: AttributeStage`, `domain/learn/stage.py: LearnStage` (Omi) · `domain/remediation/stage.py: DecideStage, RemediateStage`, `domain/verify/stage.py: VerifyStage` (Ebratul)। DecideStage নিজের ভেতরে Milon-এর `assess_impact` ডাকে।
 
 ---

@@ -32,3 +32,18 @@ def test_retry_budget_caps_retries():
         rb.record_request()
     assert rb.try_retry() is True
     assert rb.try_retry() is False
+
+
+def test_registry_shares_breaker_by_name_and_reports_it():
+    from sardar.adapters.resilience import breaker, breaker_snapshots, reset_registry
+
+    reset_registry()
+    try:
+        a = breaker("llm", failure_threshold=1)
+        assert breaker("llm") is a
+        with pytest.raises(RuntimeError):
+            a.call(lambda: (_ for _ in ()).throw(RuntimeError("down")))
+        snap = {b["name"]: b for b in breaker_snapshots()}
+        assert snap["llm"]["state"] == "open"
+    finally:
+        reset_registry()
