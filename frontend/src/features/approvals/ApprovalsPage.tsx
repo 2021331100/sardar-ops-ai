@@ -58,7 +58,10 @@ export default function ApprovalsPage() {
       id: "incident",
       header: "Incident",
       cell: (r) => (
-        <Link to={`/incidents/${r.incident_id}#plan`} className="font-mono text-accent underline-offset-2 hover:underline">
+        <Link
+          to={`/incidents/${r.incident_id}#plan`}
+          className="whitespace-nowrap font-mono text-accent underline-offset-2 hover:underline"
+        >
           {r.incident_id}
         </Link>
       ),
@@ -67,9 +70,11 @@ export default function ApprovalsPage() {
       id: "step",
       header: "Step",
       cell: (r) => (
-        <div className="flex flex-col">
+        <div className="flex min-w-0 max-w-[300px] flex-col">
           <Mono>{r.action?.kind ?? r.action_id}</Mono>
-          <Mono muted>{r.action?.target}</Mono>
+          <span className="truncate" title={r.action?.target}>
+            <Mono muted>{r.action?.target}</Mono>
+          </span>
         </div>
       ),
     },
@@ -79,26 +84,37 @@ export default function ApprovalsPage() {
       cell: (r) => {
         const holds = (r.action?.gate ?? []).filter((d) => d.verdict !== "allow");
         if (!holds.length) return <span className="text-text-3">Autonomy level</span>;
+        // Guard names here; each guard's full reason is in the expanded row and on hover.
         return (
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-wrap gap-1">
             {holds.map((d) => (
-              <span key={d.guard} className="flex items-baseline gap-1.5">
-                <Badge tone={verdictTone[d.verdict]}>{verdictLabel[d.verdict]}</Badge>
-                <span className="text-text-2">{d.reason}</span>
-              </span>
+              <Badge key={d.guard} tone={verdictTone[d.verdict]} title={`${verdictLabel[d.verdict]}: ${d.reason}`}>
+                <span className="font-mono">{d.guard}</span>
+              </Badge>
             ))}
           </div>
         );
       },
     },
-    { id: "asked", header: "Requested", cell: (r) => <Timestamp value={r.requested_at} />, sortValue: (r) => r.requested_at },
-    { id: "left", header: "Time left", cell: (r) => <Countdown until={r.timeout_at} />, sortValue: (r) => r.timeout_at },
+    {
+      id: "left",
+      header: "Time left",
+      cell: (r) => (
+        <div className="flex flex-col whitespace-nowrap">
+          <Countdown until={r.timeout_at} />
+          <span className="text-sm text-text-3">
+            asked <Timestamp value={r.requested_at} />
+          </span>
+        </div>
+      ),
+      sortValue: (r) => r.timeout_at,
+    },
     {
       id: "do",
       header: "",
       align: "right",
       cell: (r) => (
-        <div className="flex justify-end gap-1.5">
+        <div className="flex flex-nowrap justify-end gap-1.5 whitespace-nowrap">
           <Button size="sm" variant="primary" disabledReason={block} onClick={() => setDeciding({ row: r, decision: "approve" })}>
             Approve
           </Button>
