@@ -79,13 +79,13 @@ export default function IncidentDetailPage() {
       <Tabs
         syncHash
         tabs={[
-          { id: "summary", label: "Summary", content: <SummaryTab incidentId={inc.id} /> },
-          { id: "impact", label: "Impact", content: <ImpactTab incidentId={inc.id} /> },
-          { id: "cause", label: "Cause", content: <CauseTab incidentId={inc.id} /> },
-          { id: "agent", label: "Agent", content: <TrajectoryTab incidentId={inc.id} /> },
-          { id: "plan", label: "Plan & actions", count: inc.plan_ids.length || undefined, content: <PlanTab incidentId={inc.id} /> },
-          { id: "verify", label: "Verify & close", content: <VerifyTab incidentId={inc.id} /> },
-          { id: "history", label: "History", content: <HistoryTab incidentId={inc.id} /> },
+          { id: "summary", color: "sky", label: "Summary", content: <SummaryTab incidentId={inc.id} /> },
+          { id: "impact", color: "teal", label: "Impact", content: <ImpactTab incidentId={inc.id} /> },
+          { id: "cause", color: "plum", label: "Cause", content: <CauseTab incidentId={inc.id} /> },
+          { id: "agent", color: "ochre", label: "Agent", content: <TrajectoryTab incidentId={inc.id} /> },
+          { id: "plan", color: "indigo", label: "Plan & actions", count: inc.plan_ids.length || undefined, content: <PlanTab incidentId={inc.id} /> },
+          { id: "verify", color: "leaf", label: "Verify & close", content: <VerifyTab incidentId={inc.id} /> },
+          { id: "history", color: "slate", label: "History", content: <HistoryTab incidentId={inc.id} /> },
         ]}
       />
     </div>

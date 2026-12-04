@@ -1,17 +1,20 @@
 // Owner: Sagor. On-call single screen: what is burning, what is broken, what is waiting, platform state,
 // and the open incidents.
+import { LayoutGrid } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
-import { Empty, Mono, Panel, SeverityBadge, StatusBadge, Table, Timestamp, type Column } from "../../ui";
+import { Empty, Mono, PAGES, PageHeader, Panel, SeverityBadge, StatusBadge, Table, Timestamp, type Column } from "../../ui";
 import ActiveCausesWidget from "../cause/ActiveCausesWidget";
 import PendingApprovalsWidget from "../approvals/PendingApprovalsWidget";
 import { useIncidents, type IncidentDoc } from "../incidents/api";
 import PlatformStatusWidget from "../platform/PlatformStatusWidget";
 import BurnSummaryWidget from "../slo/BurnSummaryWidget";
 
+const page = PAGES.find((p) => p.path === "/")!;
+
 const RANK: Record<string, number> = { "SEV-1": 0, "SEV-2": 1, "SEV-3": 2, UNATTRIBUTED: 3 };
 
 const columns: Column<IncidentDoc>[] = [
-  { id: "id", header: "ID", cell: (i) => <Mono>{i.id}</Mono>, width: 96 },
+  { id: "id", header: "ID", mono: true, cell: (i) => <Mono>{i.id}</Mono>, width: 112 },
   { id: "severity", header: "Severity", cell: (i) => <SeverityBadge severity={i.severity} />, width: 120 },
   { id: "status", header: "Status", cell: (i) => <StatusBadge status={i.status} />, width: 150 },
   { id: "service", header: "Service", cell: (i) => <Mono>{i.service}</Mono> },
@@ -52,7 +55,7 @@ function OpenIncidents() {
 export default function OverviewPage() {
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold">Overview</h1>
+      <PageHeader title={page.title} color={page.color} icon={LayoutGrid} description={page.purpose} />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <BurnSummaryWidget />
         <ActiveCausesWidget />
