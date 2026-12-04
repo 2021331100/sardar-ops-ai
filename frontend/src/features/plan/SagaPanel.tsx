@@ -3,7 +3,7 @@
 // with the PR's patch, the CI checks, what the controller did, the compensations that ran and the
 // repository log. Everything here is read from GET /incidents/{id}/sagas; the server decides.
 import type { ReactNode } from "react";
-import { Badge, Banner, DiffValue, KeyValue, Mono, Panel, Timestamp, cx, type Tone } from "../../ui";
+import { Badge, Banner, DiffValue, KeyValue, Mono, Panel, Table, Timestamp, cx, type Tone } from "../../ui";
 import type { CiCheck, Compensation, GitCommit, PlanAction, Saga, SagaStatus, SagaStep, SagaStepStatus } from "./api";
 
 const STEP_LABEL: Record<string, string> = {
@@ -162,7 +162,7 @@ function Stepper({ steps, checks }: { steps: SagaStep[]; checks: CiCheck[] }) {
           return (
             <li key={s.name} className="relative min-w-0 pr-3">
               <div className="flex h-4 items-center" aria-hidden>
-                <span className={cx("relative z-[1] h-3 w-3 shrink-0", st.dot)} style={{ borderRadius: "50%" }} />
+                <span className={cx("relative z-[1] h-3 w-3 shrink-0 rounded-full", st.dot)} />
                 {next && (
                   <span
                     className={cx(
@@ -329,38 +329,27 @@ function SyncView({ step }: { step?: SagaStep }) {
         ]}
       />
       {fields.length > 0 && (
-        <table className="mt-3 w-full border-separate border-spacing-0 text-sm">
-          <thead>
-            <tr className="text-left text-text-2">
-              <th className="border-b border-border py-1 pr-3 font-medium">Field</th>
-              <th className="border-b border-border py-1 pr-3 font-medium">In Git</th>
-              <th className="border-b border-border py-1 font-medium">Live</th>
-            </tr>
-          </thead>
-          <tbody>
-            {fields.map((f) => {
-              const w = written.find((x) => x.field === f);
-              const match = String(git[f] ?? "") === String(live[f] ?? "");
-              return (
-                <tr key={f}>
-                  <td className="py-1 pr-3 align-top">
-                    <Mono muted>{f}</Mono>
-                  </td>
-                  <td className="py-1 pr-3 align-top">
-                    <Mono>{String(git[f] ?? "")}</Mono>
-                  </td>
-                  <td className="py-1 align-top">
-                    {w ? (
-                      <DiffValue before={String(w.before ?? "")} after={String(w.after ?? "")} />
-                    ) : (
-                      <Mono className={match ? undefined : "text-sev2"}>{String(live[f] ?? "")}</Mono>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div className="mt-3">
+          <Table
+            label="Git and live values"
+            rows={fields}
+            rowKey={(f) => f}
+            columns={[
+              { id: "field", header: "Field", cell: (f) => <Mono muted>{f}</Mono> },
+              { id: "git", header: "In Git", cell: (f) => <Mono>{String(git[f] ?? "")}</Mono> },
+              {
+                id: "live",
+                header: "Live",
+                cell: (f) => {
+                  const w = written.find((x) => x.field === f);
+                  if (w) return <DiffValue before={String(w.before ?? "")} after={String(w.after ?? "")} />;
+                  const match = String(git[f] ?? "") === String(live[f] ?? "");
+                  return <Mono className={match ? undefined : "text-sev2"}>{String(live[f] ?? "")}</Mono>;
+                },
+              },
+            ]}
+          />
+        </div>
       )}
     </Section>
   );
