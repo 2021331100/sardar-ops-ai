@@ -41,3 +41,36 @@ def fixture_reading() -> str:
     if reading not in {"corrected", "part1"}:
         raise ValueError(f"config/adapters.yaml: fixtures.reading={reading!r} must be corrected | part1")
     return reading
+
+
+# ---------------------------------------------------------------- store + incident command (step 2)
+
+_stores: dict[str, Any] = {}
+
+
+def store():
+    """SqliteStore for the configured DB (AuditStore + IdGenerator + IncidentViews). One per DB path."""
+    from sardar.adapters.store.sqlite_store import SqliteStore
+    from sardar.app.config import settings
+
+    path = str(settings().db_path)
+    if path not in _stores:
+        _stores[path] = SqliteStore(path)
+    return _stores[path]
+
+
+def clock():
+    """Audit timestamps are wall-clock time. Scenario analysis uses the run's sim_now (FrozenClock) instead."""
+    from sardar.adapters.clock import SystemClock
+
+    return SystemClock()
+
+
+def incident_command():
+    from sardar.domain.incidents import IncidentCommandService
+    from sardar.domain.types import Autonomy
+
+    s = store()
+    autonomy_cfg = load_yaml("safety").get("autonomy")  # Ebratul's file; optional `autonomy.default`
+    default = str(autonomy_cfg.get("default", "L1")) if isinstance(autonomy_cfg, dict) else "L1"
+    return IncidentCommandService(s, s, s, clock(), default_autonomy=Autonomy(default))

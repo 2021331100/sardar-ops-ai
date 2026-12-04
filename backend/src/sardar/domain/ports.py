@@ -114,6 +114,18 @@ class AuditStore(Protocol):  # Sagor
     def healthy(self) -> bool: ...
 
 
+class IncidentViews(Protocol):  # Sagor (CQRS read side: the incidents_view projection)
+    def get_incident(self, incident_id: str) -> Incident | None: ...
+
+    def list_incidents(
+        self, *, severity: str | None = None, status: str | None = None, service: str | None = None
+    ) -> list[Incident]: ...
+
+    def incidents_by_signature(self, signature: str) -> list[Incident]: ...  # newest first
+
+    def history(self, entity_id: str) -> list[DomainEvent]: ...  # entity_id match OR correlation_id match
+
+
 class IncidentCommand(Protocol):  # Sagor (driving port; API and worker change state only through this)
     def open(self, anomaly: Anomaly, actor: str) -> Incident: ...
 

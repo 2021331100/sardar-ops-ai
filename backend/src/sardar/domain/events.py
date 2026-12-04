@@ -59,6 +59,7 @@ class EventType:
     ALERT_FIRED = "alert_fired"
     ALERT_CLEARED = "alert_cleared"
     LEARNING_APPLIED = "learning_applied"
+    OBSERVATION_ADDED = "observation_added"  # dedup: same signature joined an open incident
 
 
 ALL_EVENT_TYPES: frozenset[str] = frozenset(
