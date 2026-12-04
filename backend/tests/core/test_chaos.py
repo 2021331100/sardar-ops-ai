@@ -113,7 +113,7 @@ def test_worker_killed_mid_job_effect_applies_once(env):
     first = _spawn_worker(env)
     try:
         _wait(marker.exists, 20, "the first worker to reach the effect")
-        first.send_signal(signal.SIGKILL)  # no cleanup, no lease release
+        first.kill()  # SIGKILL on POSIX, TerminateProcess on Windows: no cleanup, no lease release
         first.wait(timeout=5)
         assert store.job(job_id)["dispatched_at"] is None, "a killed worker must not complete the job"
 

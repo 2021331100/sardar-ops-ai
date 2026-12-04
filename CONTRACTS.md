@@ -293,7 +293,7 @@ class RunCatalog(Protocol):      # Milon implement করবে (scenario_runs);
 | `execute_action` | Ebratul ঠিক করবে | Ebratul |
 | `verify` | Ebratul ঠিক করবে | Ebratul |
 
-- Job রাখা: state change-এর সাথে → `append(events, outbox=[{"topic", "payload"}])` / `IncidentCommand.record(..., outbox=[...])` (এক transaction)। State change ছাড়া (যেমন scenario replay) → `services.enqueue(topic, payload, job_id?)`; একই `job_id` দুবার = একটাই job।
+- Job রাখা: state change-এর সাথে → `append(events, outbox=[{"topic", "payload"}])` / `IncidentCommand.record(..., outbox=[...])` (এক transaction)। State change ছাড়া (যেমন scenario replay) → `services.enqueue(topic, payload, job_id?)`; একই `job_id` দুবার = একটাই job। নিজের row আর event/outbox এক transaction-এ লাগলে (যেমন replay-এর run + `scenario_replayed` + `run_pipeline`) → নিজের `BEGIN IMMEDIATE` connection-এ `SqliteStore.append_on(conn, events, outbox)`; events/outbox-এর SQL নিজে লিখবে না।
 - Delivery at-least-once (lease 60 s, তারপর অন্য worker নেয়)। Side effect idempotent রাখা handler-এর দায়িত্ব।
 - `DomainError` (NotFound, InvalidTransition…) = স্থায়ী ব্যর্থতা → সাথে সাথে dead-letter। `VersionConflict` ও অন্য exception → `worker.max_attempts` পর্যন্ত retry।
 - **অন্যের handler-এর জায়গা (এই path-এ বানালেই worker নিজে তুলে নেবে, কাউকে `deps.py` ধরতে হবে না):** `backend/src/sardar/adapters/remediation/jobs.py` → `JOB_HANDLERS: dict[str, Callable[[dict, Services], None]]`, `PERIODIC: list[Callable[[Services], None]]` (যেমন `check_timeouts`, heartbeat-এর সাথে প্রতি ৫ সেকেন্ডে চলে)। Handler নেই এমন topic queue-তে থেকে যায়, হারায় না।
