@@ -36,3 +36,22 @@ def test_fresh_database_has_both_span_tables(tmp_path):
     migrate(db)
     assert {"run_id", "attributes_json"} <= _cols(db, "spans")
     assert {"name", "ms", "process"} <= _cols(db, "platform_spans")
+
+
+def test_processes_starting_together_apply_each_migration_once(tmp_path):
+    # make up starts two API instances and the worker at the same moment; each runs migrate()
+    import multiprocessing as mp
+
+    db = tmp_path / "race.db"
+    ctx = mp.get_context("spawn")
+    with ctx.Pool(4) as pool:
+        results = pool.map(migrate, [db] * 4)
+
+    files = sorted(p.name for p in MIGRATIONS_DIR.glob("*.sql"))
+    applied = sorted(name for result in results for name in result)
+    assert applied == files  # every file applied exactly once across the four processes
+    conn = sqlite3.connect(db)
+    try:
+        assert sorted(r[0] for r in conn.execute("SELECT name FROM schema_migrations")) == files
+    finally:
+        conn.close()
