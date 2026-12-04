@@ -4,7 +4,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api } from "../../api/client";
-import { Badge, Banner, Button, Field, Input, Panel, Select, Skeleton, Table, Timestamp } from "../../ui";
+import { Badge, Banner, Button, Field, Input, Panel, Select, Skeleton, Stat, Table, Timestamp } from "../../ui";
+import { int } from "../slo/format";
+import { BarList, FigureTitle, Meter } from "../slo/viz";
 import { useRuns, useScenarios, type RunSummary, type ScenarioRow } from "../slo/api";
 
 export default function ScenariosPage() {
@@ -32,13 +34,23 @@ export default function ScenariosPage() {
     },
   });
   const err = replay.error instanceof ApiError ? replay.error.body : null;
+  const rows = scenarios.data ?? [];
+  // record counts only: "points_per_series" is a series length, not a number of records
+  const records = (s: ScenarioRow) =>
+    Object.entries(s.counts).reduce((a, [k, v]) => a + (typeof v === "number" && !k.startsWith("points") ? v : 0), 0);
+  const maxRecords = Math.max(1, ...rows.map(records));
+  const runsByScenario = new Map<string, number>();
+  for (const r of runs.data ?? []) runsByScenario.set(r.scenario, (runsByScenario.get(r.scenario) ?? 0) + 1);
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold">Scenarios</h1>
-          <p className="text-text-2">Read from the fixture index. Each replay is a new run; earlier runs are kept.</p>
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="min-w-0 max-w-3xl">
+          <h1 className="m-0 text-lg font-semibold">Scenarios</h1>
+          <p className="m-0 mt-1 text-md text-text-2">
+            Read from the fixture index. Each replay is a new run and earlier runs are kept. Loading data never opens an
+            incident by itself: only the Observe stage does.
+          </p>
         </div>
         <div className="flex gap-3">
           <Field label="Reading">
@@ -69,13 +81,35 @@ export default function ScenariosPage() {
         </Banner>
       )}
 
+      <Panel title="At a glance">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+          <div className="grid grid-cols-2 content-start gap-x-6 gap-y-4 lg:col-span-2">
+            <Stat label="Scenarios" value={rows.length} hint={`${rows.filter((r) => r.part === "I").length} in Part I`} />
+            <Stat label="Runs loaded" value={runs.data?.length ?? 0} hint="never discarded" />
+            <Stat label="Records indexed" value={int(rows.reduce((a, r) => a + records(r), 0))} />
+            <Stat label="Reading" value={reading === "corrected" ? "Corrected" : "Part 1"} hint={seed === undefined ? "shipped fixtures" : `seed ${seed}`} />
+          </div>
+          <div className="lg:col-span-3">
+            <FigureTitle hint="most replayed first">Runs per scenario</FigureTitle>
+            <BarList
+              labelWidth="w-20"
+              rows={[...runsByScenario.entries()]
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 8)
+                .map(([k, v]) => ({ key: k, label: k, value: v, display: `${v} ${v === 1 ? "run" : "runs"}` }))}
+              empty="No run yet. Replay a scenario below."
+            />
+          </div>
+        </div>
+      </Panel>
+
       <Panel title="Fixture index" flush>
         {scenarios.isLoading ? (
           <Skeleton variant="rows" count={8} label="Loading scenarios" />
         ) : (
           <Table<ScenarioRow>
             label="Scenarios"
-            rows={scenarios.data ?? []}
+            rows={rows}
             rowKey={(s) => s.id}
             columns={[
               { id: "id", header: "ID", mono: true, cell: (s) => s.id, sortValue: (s) => s.id },
@@ -85,7 +119,16 @@ export default function ScenariosPage() {
               {
                 id: "counts",
                 header: "Records",
-                cell: (s) => <span className="text-text-2">{Object.entries(s.counts).map(([k, v]) => `${k} ${v}`).join(" · ") || "—"}</span>,
+                sortValue: (s) => records(s),
+                cell: (s) => (
+                  <div className="flex min-w-48 flex-col gap-1">
+                    <div className="flex items-center gap-2">
+                      <Meter value={records(s) / maxRecords} label={`${int(records(s))} records`} className="flex-1" />
+                      <span className="w-16 text-right font-mono tabular-nums">{int(records(s))}</span>
+                    </div>
+                    <span className="text-sm text-text-3">{Object.entries(s.counts).map(([k, v]) => `${k} ${v}`).join(" · ") || "—"}</span>
+                  </div>
+                ),
               },
               { id: "runs", header: "Runs", numeric: true, cell: (s) => s.runs },
               {
