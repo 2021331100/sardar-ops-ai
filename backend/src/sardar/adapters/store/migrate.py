@@ -47,50 +47,9 @@ def migrate(db_path: str | Path, migrations_dir: Path = MIGRATIONS_DIR) -> list[
                 conn.execute("ROLLBACK")
                 raise
             applied.append(path.name)
-        if _repair_platform_spans(conn, migrations_dir):
-            applied.append("repair: platform_spans")
         return applied
     finally:
         conn.close()
-
-
-def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
-    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
-
-
-def _repair_platform_spans(conn: sqlite3.Connection, migrations_dir: Path) -> bool:
-    """One-off repair for a name collision (fixed 2026-12-04).
-
-    An earlier 00_sagor_core_03_platform.sql created the platform's own span table as `spans`, the name Omi's
-    20_omi_01_evidence.sql uses for fixture traces. On a database migrated with that version, `spans` has the
-    platform schema and Omi's CREATE ... IF NOT EXISTS was skipped. Move the platform table to
-    `platform_spans` (its rows are disposable telemetry) and re-run Omi's idempotent statements so his table
-    and index exist. Returns True when it repaired something.
-    """
-    cols = _columns(conn, "spans")
-    if not cols or "run_id" in cols or "ms" not in cols:
-        return False  # no table, or already Omi's schema
-    conn.execute("BEGIN")
-    try:
-        conn.execute("DROP INDEX IF EXISTS idx_spans_ts")
-        conn.execute("DROP INDEX IF EXISTS idx_spans_trace")
-        if _columns(conn, "platform_spans"):
-            conn.execute("DROP TABLE spans")
-        else:
-            conn.execute("ALTER TABLE spans RENAME TO platform_spans")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_platform_spans_ts ON platform_spans(ts)")
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_platform_spans_trace ON platform_spans(trace_id)")
-        for path in sorted(migrations_dir.glob("*.sql")):
-            text = path.read_text(encoding="utf-8")
-            if "CREATE TABLE IF NOT EXISTS spans" in text:  # the owner's own idempotent migration
-                for statement in text.split(";\n"):
-                    if statement.strip():
-                        conn.execute(statement)
-        conn.execute("COMMIT")
-    except Exception:
-        conn.execute("ROLLBACK")
-        raise
-    return True
 
 
 def pending(db_path: str | Path, migrations_dir: Path = MIGRATIONS_DIR) -> list[str]:
