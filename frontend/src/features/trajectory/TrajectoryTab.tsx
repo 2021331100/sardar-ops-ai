@@ -69,6 +69,7 @@ function StepDetail({ s }: { s: TrajectoryStep }) {
 export default function TrajectoryTab({ incidentId }: { incidentId: string }) {
   const t = useTrajectory(incidentId);
   const [asking, setAsking] = useState(false);
+  const [cursor, setCursor] = useState<number | null>(null); // null: show all; n: replay up to step index n
   const takeover = useWrite(
     (reason: string) => api.post(`/incidents/${incidentId}/agent/takeover`, { reason }),
     incidentId,
@@ -115,13 +116,37 @@ export default function TrajectoryTab({ incidentId }: { incidentId: string }) {
         </div>
       </Panel>
 
-      <Panel title="Steps" flush>
+      <Panel
+        title="Steps"
+        description={cursor === null ? undefined : `Replay: step ${cursor + 1} of ${steps.length}`}
+        actions={
+          cursor === null ? (
+            <Button size="sm" variant="secondary" onClick={() => setCursor(0)} disabledReason={steps.length ? undefined : "No steps to replay"}>
+              Replay step by step
+            </Button>
+          ) : (
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" onClick={() => setCursor(cursor - 1)} disabledReason={cursor === 0 ? "First step" : undefined}>
+                Previous
+              </Button>
+              <Button size="sm" variant="primary" onClick={() => setCursor(cursor + 1)}
+                disabledReason={cursor >= steps.length - 1 ? "Last step" : undefined}>
+                Next step
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setCursor(null)}>
+                Show all
+              </Button>
+            </div>
+          )
+        }
+        flush
+      >
         <Table
           label="Trajectory"
-          rows={steps}
+          rows={cursor === null ? steps : steps.slice(0, cursor + 1)}
           rowKey={(s) => s.event_id}
           renderExpanded={(s) => <StepDetail s={s} />}
-          empty={<Empty title="The agent has not run for this incident" hint="Steps appear while the incident is attributed." />}
+          selectedKey={cursor === null ? undefined : steps[cursor]?.event_id}          empty={<Empty title="The agent has not run for this incident" hint="Steps appear while the incident is attributed." />}
           columns={[
             { id: "n", header: "#", numeric: true, cell: (s) => s.step },
             { id: "stage", header: "Stage", mono: true, cell: (s) => s.stage },

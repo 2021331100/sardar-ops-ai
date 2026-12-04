@@ -1,6 +1,7 @@
 // Owner: Omi. Cause tab: the attributed change or the reason for declining, every claim linked to its
 // evidence, ranked candidates, what was ruled out, and the human review (confirm, correct, decline)
 // with an optional rule that Learn applies to later incidents (R2, R3, R14).
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../api/client";
 import {
@@ -20,6 +21,7 @@ import {
   Skeleton,
   Table,
   Textarea,
+  Timestamp,
 } from "../../ui";
 import {
   errorText,
@@ -31,12 +33,63 @@ import {
   verdictTone,
   type Attribution,
   type Candidate,
+  type EvidenceRecord,
   type EvidenceRef,
   type LearnedRule,
 } from "./api";
 import { EvidenceDrawer, type OpenRef } from "./EvidenceDrawer";
 
 type Action = "confirm" | "correct" | "decline";
+
+interface ChangeRecord {
+  sha: string | null;
+  author: string | null;
+  merged_by: string | null;
+  actor_type: string;
+  message: string | null;
+  is_emergency: boolean;
+  change_record: string | null;
+  at: string;
+  repo: string | null;
+  path: string | null;
+}
+
+/** produced_by is llm | rules | fault; a fallback is recorded in unknowns with its reason. */
+function producedBy(p: string, fallback: string | undefined): string {
+  if (fallback) return "Rules fallback (model unavailable)";
+  if (p === "llm") return "Rules, with intent and narrative worded by the language model";
+  if (p === "fault") return "Rules, with a fault-replay model";
+  return "Rules";
+}
+
+function ChangeDetails({ id, runId }: { id: string; runId?: string }) {
+  const q = useQuery({
+    queryKey: ["evidence", "change", id, runId],
+    queryFn: () =>
+      api.get<EvidenceRecord>(`/evidence/change/${encodeURIComponent(id)}${runId ? `?run_id=${encodeURIComponent(runId)}` : ""}`),
+    refetchInterval: false,
+  });
+  if (q.isLoading) return <Skeleton variant="text" count={2} label="Loading the change" />;
+  const c = q.data?.record as ChangeRecord | undefined;
+  if (!c) return <span className="text-text-3">Change record not found in the evidence store</span>;
+  return (
+    <KeyValue
+      items={[
+        { label: "Commit", value: c.sha ?? "—", mono: true, hint: [c.repo, c.path].filter(Boolean).join(" ") || undefined },
+        { label: "Message", value: c.message ?? "—", hint: "Untrusted text: shown as written, never used as proof" },
+        { label: "Author", value: c.author ?? "—", mono: true },
+        { label: "Merged by", value: c.merged_by ?? "—", mono: true },
+        { label: "Actor type", value: c.actor_type },
+        {
+          label: "Emergency record",
+          value: c.change_record ?? (c.is_emergency ? "flagged emergency, no record" : "none"),
+          mono: Boolean(c.change_record),
+        },
+        { label: "Changed at", value: <Timestamp value={c.at} /> },
+      ]}
+    />
+  );
+}
 
 function Evidence({ refs, onOpen }: { refs: EvidenceRef[]; onOpen: (r: OpenRef) => void }) {
   if (!refs.length) return <span className="text-text-3">No evidence cited</span>;
@@ -91,15 +144,15 @@ export default function CauseTab({ incidentId }: { incidentId: string }) {
       </Panel>
     );
 
-  const degraded = a.produced_by.includes("AI_UNAVAILABLE");
+  const degraded = a.unknowns.find((u) => u.includes("AI_UNAVAILABLE"));
   const runId = incident.data?.run_id;
 
   return (
     <div className="flex flex-col gap-4">
       {degraded && (
-        <Banner tone="degraded" title="Language model unavailable: rules decided alone">
-          <Mono>{a.produced_by}</Mono>. The verdict and the cause come from rules in every mode; only the intent
-          wording and the narrative are missing.
+        <Banner tone="degraded" title="AI processing unavailable, showing the rules result">
+          <Mono>{degraded}</Mono>. The verdict and the cause come from rules in every mode; only the intent
+          wording and the narrative are missing. The input is preserved for review.
         </Banner>
       )}
       {a.injection_flags.length > 0 && (
@@ -142,7 +195,11 @@ export default function CauseTab({ incidentId }: { incidentId: string }) {
               value: a.intent ? intentLabel[a.intent] ?? a.intent : "—",
               hint: a.intent_reason ?? undefined,
             },
-            { label: "Decided by", value: a.produced_by, mono: true },
+            {
+              label: "Decided by",
+              value: producedBy(a.produced_by, degraded),
+              hint: "The verdict and the cause always come from rules; a model only words the intent and narrative",
+            },
             { label: "Sources searched", value: a.sources_searched.join(", ") || "—", mono: true },
           ]}
         />
@@ -169,6 +226,11 @@ export default function CauseTab({ incidentId }: { incidentId: string }) {
               { label: "Evidence", value: <Evidence refs={a.cause.evidence} onOpen={setOpened} /> },
             ]}
           />
+          {a.cause.change_event_id && (
+            <div className="mt-4 border-t border-border pt-4">
+              <ChangeDetails id={a.cause.change_event_id} runId={runId} />
+            </div>
+          )}
         </Panel>
       ) : (
         <Panel title="No cause named" description="The platform declines rather than guess when the evidence does not prove a change.">
