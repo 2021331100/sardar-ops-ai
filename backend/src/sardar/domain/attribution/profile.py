@@ -106,6 +106,18 @@ def counter_increase(values: list[float | None]) -> tuple[float, int, int]:
     return total, resets, gaps
 
 
+def _onset(values: list[float | None]) -> int | None:
+    """Position of the first sample at which a cumulative counter rose (a reset counts as a rise)."""
+    last: float | None = None
+    for i, v in enumerate(values):
+        if v is None:
+            continue
+        if last is not None and (v > last or 0 < v < last):
+            return i
+        last = v
+    return None
+
+
 def profile_from_counters(series: list[Any], last_points: int, name: str = "istio_requests_total") -> FailureProfile:
     """Profile the last ``last_points`` samples of request counters."""
     prof = FailureProfile(path="metrics")
@@ -113,6 +125,7 @@ def profile_from_counters(series: list[Any], last_points: int, name: str = "isti
     # [requests, failures]: every series in the window; and, for the comparison, only the
     # series that also have a baseline, so both shares are over the same set of series
     totals = {"window": [0.0, 0.0], "compared": [0.0, 0.0], "before": [0.0, 0.0]}
+    onsets: list[tuple[Any, str | None, int | None]] = []  # (class, destination, first rise in the window)
     for s in series:
         s_name = s.get("name") if isinstance(s, dict) else getattr(s, "name", None)
         if s_name != name:
@@ -138,10 +151,17 @@ def profile_from_counters(series: list[Any], last_points: int, name: str = "isti
         if inc <= 0 or not failing:
             continue
         prof.tally.add(fc, round(inc))
+        onsets.append((fc, normalise_service(labels.get("destination_service")), _onset(window)))
         if str(labels.get("reporter", "")).lower() in ("source", "waypoint"):
             dest = normalise_service(labels.get("destination_service"))
             if dest:
                 prof.count_callee(dest, round(inc))
+    # which failure started first is compared only over the calls to the failing callee
+    callee = prof.callee()
+    for fc, dest, at in onsets:
+        if at is not None and dest is not None and dest == callee:
+            key = (fc.mode, fc.reporter or "unknown")
+            prof.tally.onset[key] = min(at, prof.tally.onset.get(key, at))
     if totals["before"][0] > 0 and totals["compared"][0] > 0:
         prof.window_rate = totals["compared"][1] / totals["compared"][0]
         prof.window_requests = totals["compared"][0]

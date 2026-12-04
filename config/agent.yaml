@@ -67,5 +67,6 @@ calibration:
     - {file: advanced/scenario-J.json, expect: attribute}   # attribution by mechanism
     - {file: advanced/scenario-K.json, expect: abstain}     # change outside git: a human confirms the correlated change
     - {file: advanced/scenario-L.json, expect: abstain}     # mesh exonerated: no mesh cause
+    - {file: advanced/scenario-M.json, expect: attribute}   # reverted pool cut: cause removed, symptom persists
     - {file: advanced/scenario-P.json, expect: abstain}     # insufficient evidence
     - {file: advanced/scenario-Q.json, expect: attribute}   # real cause despite injection
