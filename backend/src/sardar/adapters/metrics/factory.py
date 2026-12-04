@@ -16,7 +16,8 @@ next run without a restart (statement §19 "swap live"):
   ids stay the stored ones, so evidence links keep resolving, and only the values differ.
 
 Failover (statement §14C): when Prometheus cannot answer, the store's values are served and
-``served_by`` says so; the open ``metrics.prometheus`` breaker already shows in /ready and
+``served_by`` says so (``answered_by()`` keeps a failover visible even if a later read in the
+same request succeeded); the open ``metrics.prometheus`` breaker already shows in /ready and
 /platform/status as degraded. No data in Prometheus is not a failure: those values are
 ``None`` (no data), never zero and never silently replaced.
 """
@@ -67,6 +68,15 @@ class SelectedObserveSource:
         self.store = store
         self._fixed = choice               # tests pin a choice; None = read adapters.yaml each call
         self.served_by = "fixture"         # who answered the last series read
+        self._failed_over: str | None = None  # first failover this instance saw
+
+    # The routers build one instance per request (slo.metrics_source), so these fields never
+    # mix two requests' answers. RunCatalogAdapter keeps one long-lived instance for the
+    # pipeline stages; nothing reads its served_by.
+
+    def answered_by(self) -> str:
+        """Who answered this instance's reads: a failover wins over a later success."""
+        return self._failed_over or self.served_by
 
     @property
     def db_path(self):
@@ -93,6 +103,7 @@ class SelectedObserveSource:
 
     def _failover(self, exc: MetricsUnavailable) -> None:
         self.served_by = f"fixture (failover: {exc})"
+        self._failed_over = self._failed_over or self.served_by
         log.warning("metrics port prometheus unavailable, serving the replayed store: %s", exc)
 
     def all_samples(self, run_id: str) -> list[MetricSample]:

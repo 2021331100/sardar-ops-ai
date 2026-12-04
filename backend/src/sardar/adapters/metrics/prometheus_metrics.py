@@ -28,6 +28,9 @@ from sardar.domain.slo.export import selector
 from sardar.domain.types import MetricSample, RequestObservation
 
 DEGRADED = "degraded: collector unavailable"
+# A local Prometheus answers in milliseconds. A short timeout keeps an unreachable one from
+# holding a run: each failing call waits at most this long, and the breaker opens after three.
+TIMEOUT = httpx.Timeout(2.0, connect=0.5)
 
 
 class MetricsUnavailable(RuntimeError):
@@ -41,7 +44,7 @@ def _series_key(labels: dict[str, str]) -> str:
 class PrometheusMetrics:
     source = "prometheus"
 
-    def __init__(self, base_url: str, fallback_requests: Any, *, step_seconds: int = 60, timeout: float = 5.0,
+    def __init__(self, base_url: str, fallback_requests: Any, *, step_seconds: int = 60, timeout: httpx.Timeout | float = TIMEOUT,
                  collector_job: str = "otel-collector", breaker: CircuitBreaker | None = None,
                  client: httpx.Client | None = None) -> None:
         self.base_url = base_url.rstrip("/")
