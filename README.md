@@ -60,7 +60,7 @@ Everything that changes behaviour is a YAML file in `config/`, read fresh on eac
 
 Environment overrides (see `.env.example`): `SARDAR_DB`, `SARDAR_CONFIG_DIR`, `SARDAR_FIXTURES_DIR`, `SARDAR_INSTANCE`; `OTEL_EXPORTER_OTLP_ENDPOINT` sends traces to a collector.
 
-**Swap an adapter live** (statement §19): edit `config/adapters.yaml`, for example `reasoning: rules` → `reasoning: llm`, then replay the same scenario. The next run uses the new adapter, with no restart.
+**Swap an adapter live** (statement §19): edit `config/adapters.yaml`, for example `reasoning: llm` → `reasoning: rules`, then replay the same scenario. The next run uses the new adapter, with no restart.
 
 ## 3. Start
 
@@ -181,7 +181,6 @@ infra/                nginx.conf, seed, latency, chaos helpers
 
 Status at the time of writing (update at freeze):
 
-- **Scenario M does not reach load shedding end to end.** Attribution declines M ("cause lies outside the mesh configuration"), so a live run never plans the held load-shedding step. The remediation side runs live through the real pipeline (`tests/remediation/test_metastable_live.py`, xfail until attribution changes). Tracked in [#24](https://github.com/2021331100/sardar-ops-ai/issues/24) and [#19](https://github.com/2021331100/sardar-ops-ai/issues/19).
 - **Revert PRs go to a local Git repository, not to GitHub.** `remediation: git_pr` runs the R11 saga (open PR, CI, approval, merge, sync, compensation) against a local repository rebuilt from each run's Git history.
 - **Open review findings** are tracked in [#19](https://github.com/2021331100/sardar-ops-ai/issues/19) (attribution, learning). The Observe findings ([#21](https://github.com/2021331100/sardar-ops-ai/issues/21)) and the remediation findings ([#24](https://github.com/2021331100/sardar-ops-ai/issues/24)) are fixed, and each fix has a regression test.
 

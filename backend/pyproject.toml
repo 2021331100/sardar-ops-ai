@@ -16,6 +16,7 @@ dependencies = [
   "anthropic>=0.40",
   "opentelemetry-api>=1.27,<2",
   "opentelemetry-sdk>=1.27,<2",
+  "tzdata>=2024.1",  # IANA zones for zoneinfo where the OS has none (Windows): sync windows in Asia/Dhaka
 ]
 
 [project.optional-dependencies]
@@ -35,6 +36,11 @@ src = ["src", "tests"]
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
 ignore = ["E501", "UP042"]  # CONTRACTS.md uses (str, Enum)
+
+[tool.ruff.lint.isort]
+# Tests do `from conftest import ...` (their folder's conftest). tests/conftest.py would make ruff call
+# that first-party and re-sort those imports; keep them where they were.
+known-third-party = ["conftest"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
