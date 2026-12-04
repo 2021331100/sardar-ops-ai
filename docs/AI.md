@@ -49,11 +49,13 @@ No key, an open circuit breaker, a timeout, an outage or a refusal switches to t
 
 | Metric | Value on the organizer fixtures |
 |---|---|
-| Attribution precision | 1.0 (5 of 5) |
+| Attribution precision | 1.0 (6 of 6) |
 | Correct abstention rate | 1.0 |
-| Attribution recall | 0.83 (5 of 6) |
-| Evidence path validity (every cited id opens) | 1.0 |
+| Attribution recall | 1.0 (6 of 6) |
+| Evidence path validity (every cited id opens) | 1.0 (131 of 131) |
 
 ## A real limitation, and how it is handled
 
-Recall is 0.83 because of scenario J (a pool limit cut that binds only at peak). In the shipped fixture the overflow exists only in the last three hours, and the traffic peak falls outside them, so the data holds no failure above the baseline: 0.025% of requests fail in the window and 0.026% before it. The platform compares the window with the earlier part of the same series. When the rate is not elevated it does not invent a cause and does not exonerate the mesh either. It declines, ranks the limit cut first as a *latent* candidate by mechanism ("lowers a capacity limit; binds only when load exceeds it"), and explicitly rules out the innocent recent commit. That is the intended trade: a wrong cause leads to a wrong rollback, a decline leads to a human. The declined attribution lists what is missing, and an operator who corrects it can attach a rule (for example "changes from this author starting `hotfix:` are deliberate mitigations", or "this object is never the cause on this service"). The next attribution applies the rule, writes `learning_applied` with the correction id, and the Learn page shows every decision the rule changed.
+Each calibration case runs Observe first, as a replay does, so attribution judges the incident Observe raises. That matters for scenario J (a pool limit cut that binds only at peak). Service-wide, J holds no failure above the baseline: 0.025% of requests fail in the window and 0.026% before it. Yet the merchant indicator fires, because every request of one merchant has failed for two hours. Comparing the whole service there would decline a real incident, so attribution uses what fired (`domain/attribution/scope.py`): a pod, a canary subset, a latency indicator or a scoped indicator such as a merchant. For J it names the limit cut by mechanism and timing: it lowers a capacity limit on a service payments-api calls, and it took effect an hour before the merchant's failures began. It rules out the limit on a service payments-api does not call, and the innocent recent commit.
+
+**The limitation:** no overflow counter confirms J's cause in the window, so the attribution says "attributed by mechanism and timing" in its unknowns, and a human confirms it. The rule is narrow on purpose. It applies only when the scoped indicator fired and the service-wide rate did not move. It names a cause only when exactly one limit cut on a callee took effect before the slice started failing. Two such cuts, or none, leave the decline in place. A wrong cause leads to a wrong rollback; a decline leads to a human. An operator who corrects an attribution can attach a rule (for example "changes from this author starting `hotfix:` are deliberate mitigations", or "this object is never the cause on this service"). The next attribution applies the rule, writes `learning_applied` with the correction id, and the Learn page shows every decision the rule changed.

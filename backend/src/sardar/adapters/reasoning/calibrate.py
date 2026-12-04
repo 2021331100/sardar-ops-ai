@@ -18,10 +18,14 @@ from typing import Any
 from sardar.adapters.changes.fixture import FixtureChangeSource
 from sardar.adapters.logs.fixture import FixtureLogQuery
 from sardar.adapters.reasoning.fixture_signals import FixtureSignals
+from sardar.adapters.reasoning.wiring import indicators
 from sardar.adapters.traces.fixture import FixtureTraceQuery
 from sardar.adapters.traces.otlp import parse_ts
+from sardar.app.config import load_yaml
 from sardar.domain.attribution.stage import AttributeStage
 from sardar.domain.learn.calibration import Calibration, CaseResult
+from sardar.domain.slo.counters import Timeline, parse_counters
+from sardar.domain.slo.stage import ObserveStage, parse_observe_config
 from sardar.domain.types import PipelineContext, ScenarioRun
 
 RUN = "RUN-CAL"
@@ -45,6 +49,40 @@ def _answer(case: dict, repo_root: Path) -> tuple[str, str] | None:
     return (att["object"], att["field"]) if att.get("object") and att.get("field") else None
 
 
+class _FixtureObserveSource:
+    """Observe's source over one fixture's own counters, so calibration sees the anomaly production sees."""
+
+    def __init__(self, data: dict) -> None:
+        self.data = data
+
+    def run_facts(self, run_id: str) -> dict:
+        return {"context": self.data.get("context") or {}, "requests_per_second": 0}
+
+    def requests(self, run_id: str, start, end, service=None) -> list:
+        return []
+
+    def all_samples(self, run_id: str) -> list:
+        return []
+
+    def counters(self, run_id: str):
+        w = self.data.get("window") or {}
+        if not self.data.get("counters") or not w.get("step_seconds"):
+            return None
+        timeline = Timeline(parse_ts(w["start"]), int(w["step_seconds"]), int(w["points"]))
+        return timeline, parse_counters(self.data["counters"])
+
+
+def observed_anomaly(data: dict, ctx: PipelineContext) -> Any:
+    """Run Milon's Observe stage on the fixture: the incident's kind (latency, a merchant...) decides
+    which comparison attribution makes, exactly as in a replay. None when nothing fires."""
+    try:
+        cfg = parse_observe_config(load_yaml("slo"), "file")
+        ObserveStage(_FixtureObserveSource(data), lambda: cfg).run(ctx)
+    except (KeyError, ValueError, TypeError):
+        return None
+    return ctx.anomaly
+
+
 def run_case(
     path: Path, expect: str, answer: tuple[str, str] | None, config: dict, name: str = ""
 ) -> CaseResult:
@@ -56,7 +94,9 @@ def run_case(
     ctx = PipelineContext(
         run=ScenarioRun(RUN, path.stem, None, "corrected", start, end, end), incident=None, anomaly=None
     )
-    AttributeStage(logs, traces, changes, metrics=metrics, config=config).run(ctx)
+    ctx.anomaly = observed_anomaly(data, ctx)
+    AttributeStage(logs, traces, changes, metrics=metrics,
+                   config={**config, "indicators": config.get("indicators") or indicators()}).run(ctx)
     att = ctx.attribution
     cited = tuple(e.id for c in att.candidates for e in c.evidence) + tuple(
         e.id for r in att.ruled_out for e in r.evidence
