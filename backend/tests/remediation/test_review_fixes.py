@@ -120,7 +120,7 @@ def test_ci_merge_check_falls_back_on_old_git(env, monkeypatch):
     doc = repo.read(spec["path"])
     git_pr._set_path(doc, spec["fields"][0]["field"], "999")
     (root / spec["path"]).write_text(git_pr._dump(doc))
-    git(root, "commit", "-qam", "conflicting change on main")
+    repo.git("commit", "-qam", "conflicting change on main")   # sets its own author: CI has no git identity
     checks = adapter.ci(saga["run_id"], saga["pr"], spec)
     assert not next(c for c in checks if c["name"] == "mergeable")["ok"]
     assert git(root, "status", "--porcelain") == "" and git(root, "rev-parse", "--abbrev-ref", "HEAD").strip() == "main"
