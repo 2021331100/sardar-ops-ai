@@ -33,7 +33,14 @@ def migrate(db_path: str | Path, migrations_dir: Path = MIGRATIONS_DIR) -> list[
         for path in sorted(migrations_dir.glob("*.sql")):
             if path.name in done:
                 continue
-            conn.execute("BEGIN")
+            # IMMEDIATE takes the write lock up front and waits busy_timeout for it. A deferred BEGIN that
+            # upgrades to a write in WAL mode can fail at once with "database is locked". Two API instances
+            # and the worker start together (make up), so re-check under the lock: another process may have
+            # applied this file since the read above.
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM schema_migrations WHERE name = ?", (path.name,)).fetchone():
+                conn.execute("ROLLBACK")
+                continue
             try:
                 for statement in path.read_text(encoding="utf-8").split(";\n"):
                     if statement.strip():
