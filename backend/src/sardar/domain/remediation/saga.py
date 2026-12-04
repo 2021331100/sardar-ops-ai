@@ -12,10 +12,13 @@ Compensations run in reverse order of the steps that completed:
     merge -> revert_merge (a revert commit on main; history is never rewritten)
     open_pr -> close_pr (the branch is deleted, the PR is closed)
 and `saga_compensated` lists what ran. The saga's state is a plain dict stored by RemediationRepo.
+Every Git or controller call runs inside a `saga.<step>` span (CONTRACTS.md, R13) through the injected
+`trace` context manager factory; the domain only sees a callable.
 """
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -58,13 +61,25 @@ def step(saga: dict, name: str) -> dict:
     return next(s for s in saga["steps"] if s["name"] == name)
 
 
+Trace = Callable[..., AbstractContextManager]
+
+
+def no_trace(name: str, **attrs: Any) -> AbstractContextManager:
+    return nullcontext()
+
+
 class GitRevertSaga:
     def __init__(self, git: GitPort, sync: SyncPort, emit: Callable[[str, dict], None],
-                 now: Callable[[], datetime]) -> None:
+                 now: Callable[[], datetime], trace: Trace | None = None) -> None:
         self.git = git
         self.sync_port = sync
         self.emit = emit                  # records an event on the incident
         self.now = now
+        self.trace = trace or no_trace    # span("saga.<step>", ...) in the app
+
+    def _span(self, saga: dict, name: str) -> AbstractContextManager:
+        return self.trace(f"saga.{name}", incident_id=saga["incident_id"], run_id=saga["run_id"],
+                          saga_id=saga["id"], action_id=saga["action_id"])
 
     def mark(self, saga: dict, name: str, status: str, **detail: Any) -> None:
         s = step(saga, name)
@@ -79,15 +94,17 @@ class GitRevertSaga:
         holds = [d["guard"] for d in gate.get("decisions", []) if d["verdict"] != "allow"]
         self.mark(saga, "safety_chain", "done", verdict=gate.get("verdict"), holds=holds)
         try:
-            repo = self.git.ensure(snapshot)
-            pr = self.git.open_pr(saga["run_id"], spec)
+            with self._span(saga, "open_pr"):
+                repo = self.git.ensure(snapshot)
+                pr = self.git.open_pr(saga["run_id"], spec)
         except Exception as exc:  # noqa: BLE001 - a git failure is a saga failure, never a crash
             self.mark(saga, "open_pr", "failed", error=str(exc))
             return self.compensate(saga, f"could not open the PR: {exc}")
         saga["pr"] = pr
         self.mark(saga, "open_pr", "done", branch=pr["branch"], base=pr["base"][:7], head=pr["head"][:7],
                   repo=repo.get("path"), title=pr["title"])
-        checks = self.git.ci(saga["run_id"], pr, spec)
+        with self._span(saga, "ci"):
+            checks = self.git.ci(saga["run_id"], pr, spec)
         saga["checks"] = checks
         failed = [c for c in checks if not c["ok"]]
         if failed:
@@ -103,13 +120,15 @@ class GitRevertSaga:
         spec = pr_spec(action)
         self.mark(saga, "approval", "done", approver=approver, rationale=rationale)
         try:
-            merged = self.git.merge(saga["run_id"], saga["pr"], spec["title"], approver)
+            with self._span(saga, "merge"):
+                merged = self.git.merge(saga["run_id"], saga["pr"], spec["title"], approver)
         except Exception as exc:  # noqa: BLE001
             self.mark(saga, "merge", "failed", error=str(exc))
             return self.compensate(saga, f"merge failed: {exc}")
         saga["pr"] = {**saga["pr"], "merge_sha": merged["merge_sha"], "state": "merged"}
         self.mark(saga, "merge", "done", merge_sha=merged["merge_sha"][:7])
-        result = self.sync_port.sync(snapshot, spec, merged["merge_sha"])
+        with self._span(saga, "sync"):
+            result = self.sync_port.sync(snapshot, spec, merged["merge_sha"])
         if result.get("deferred"):
             self.mark(saga, "sync", "waiting", **{k: v for k, v in result.items() if k != "ok"})
             saga["status"] = "waiting_sync"
@@ -134,15 +153,16 @@ class GitRevertSaga:
             comp = COMPENSATION.get(s["name"])
             if comp is None or s["status"] != "done":
                 continue
+            if comp == "resync" and (snapshot is None or spec is None):
+                continue
             try:
-                if comp == "resync":
-                    if snapshot is None or spec is None:
-                        continue
-                    detail = self.sync_port.sync(snapshot, spec, "revert")
-                elif comp == "revert_merge":
-                    detail = self.git.revert_merge(saga["run_id"], saga["pr"])
-                else:
-                    detail = self.git.close(saga["run_id"], saga["pr"])
+                with self._span(saga, comp):
+                    if comp == "resync":
+                        detail = self.sync_port.sync(snapshot, spec, "revert")
+                    elif comp == "revert_merge":
+                        detail = self.git.revert_merge(saga["run_id"], saga["pr"])
+                    else:
+                        detail = self.git.close(saga["run_id"], saga["pr"])
                 s["status"] = "compensated"
                 ran.append({"step": s["name"], "compensation": comp, "ok": True, "detail": detail})
             except Exception as exc:  # noqa: BLE001 - record and keep compensating the rest

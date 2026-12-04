@@ -266,3 +266,43 @@ def test_dry_run_shows_the_patch_without_opening_a_pr(env):
     out = r.json()
     assert out["outcome"] == "dry_run" and "maxConnections" in out["result"]["diff"]
     assert client.get(f"/api/incidents/{inc}/sagas").json() == []
+
+
+def test_each_git_and_controller_call_runs_in_a_saga_span():
+    """R13: open_pr, ci, merge, sync and every compensation are `saga.<step>` spans."""
+    from contextlib import contextmanager
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from sardar.domain.remediation.saga import GitRevertSaga, new_saga
+
+    spans: list[tuple[str, dict]] = []
+
+    @contextmanager
+    def trace(name, **attrs):
+        spans.append((name, attrs))
+        yield
+
+    class Git:
+        def ensure(self, snapshot): return {"path": "/repo"}
+        def open_pr(self, run_id, spec): return {"branch": spec["branch"], "base": "a" * 40, "head": "b" * 40,
+                                                 "title": spec["title"], "state": "open"}
+        def ci(self, run_id, pr, spec): return [{"name": "yaml", "ok": True, "detail": "parses"}]
+        def merge(self, run_id, pr, message, approver): return {"merge_sha": "c" * 40}
+        def revert_merge(self, run_id, pr): return {"revert_sha": "d" * 40}
+        def close(self, run_id, pr): return {"closed": True}
+
+    class Sync:
+        def sync(self, snapshot, spec, revision): return {"ok": revision != "c" * 40, "reason": "drift"}
+
+    action = SimpleNamespace(args={"branch": "sardar/x", "path": "a.yaml", "fields": [], "title": "Revert x",
+                                   "object_ref": "DestinationRule/x"})
+    runner = GitRevertSaga(Git(), Sync(), lambda t, p: None, lambda: datetime(2026, 12, 4, tzinfo=UTC), trace)
+    saga = new_saga("SAGA-1", "INC-1", "PLAN-1", "ACT-1", "RUN-1")
+    runner.open(saga, action, object(), {"verdict": "allow", "decisions": []})
+    runner.merge_and_sync(saga, action, object(), "sre-1", "ok")
+
+    assert [n for n, _ in spans] == ["saga.open_pr", "saga.ci", "saga.merge", "saga.sync",
+                                     "saga.revert_merge", "saga.close_pr"]
+    assert spans[0][1] == {"incident_id": "INC-1", "run_id": "RUN-1", "saga_id": "SAGA-1", "action_id": "ACT-1"}
+    assert saga["status"] == "compensated"

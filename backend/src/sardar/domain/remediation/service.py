@@ -42,7 +42,7 @@ from sardar.domain.remediation.ports import (
     StoredPlan,
     action_result_doc,
 )
-from sardar.domain.remediation.saga import GitPort, GitRevertSaga, SyncPort, new_saga, pr_spec
+from sardar.domain.remediation.saga import GitPort, GitRevertSaga, SyncPort, Trace, new_saga, pr_spec
 from sardar.domain.safety.chain import GateResult, SafetyChain
 from sardar.domain.safety.config import SafetyConfig
 from sardar.domain.safety.context import ApprovalRecord, SafetyContext, args_digest, owning_controllers
@@ -93,7 +93,8 @@ def plan_signature(plan: Plan) -> str:
 class RemediationService:
     def __init__(self, *, command: Any, store: Any, repo: RemediationRepo, feed: SafetyFeed, runs: RunLookup,
                  clusters: ClusterFactory, config: SafetyConfig, clock: Any, git: GitPort | None = None,
-                 sync: SyncPort | None = None, mode: Callable[[], str] | None = None) -> None:
+                 sync: SyncPort | None = None, mode: Callable[[], str] | None = None,
+                 trace: Trace | None = None) -> None:
         self.command = command          # IncidentCommandService (Sagor)
         self.store = store              # AuditStore + IdGenerator (Sagor)
         self.repo = repo
@@ -106,6 +107,7 @@ class RemediationService:
         self.git = git                  # R11 Git path (None: plans carry no open_revert_pr step)
         self.sync = sync
         self.mode = mode or (lambda: "simulated")   # adapters.yaml ports.remediation: simulated | git_pr
+        self.trace = trace              # saga.<step> spans (R13), injected by the adapter wiring
 
     # ------------------------------------------------------------------ policy
 
@@ -579,7 +581,7 @@ class RemediationService:
         def emit(type_: str, payload: dict) -> None:
             self.command.record(incident_id, type_, actor, role, payload)
 
-        return GitRevertSaga(self.git, self.sync, emit, self.clock.now)
+        return GitRevertSaga(self.git, self.sync, emit, self.clock.now, self.trace)
 
     def sagas(self, incident_id: str) -> list[dict]:
         self.command.get(incident_id)

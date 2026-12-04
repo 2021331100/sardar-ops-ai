@@ -34,9 +34,16 @@ def wire(services: Any) -> Remediation:
             db_path=s.db_path, fixtures=fixtures_root(s.fixtures_dir, s.repo_root), safety_raw=load_yaml("safety"),
             slo_raw=load_yaml("slo"), command=services.command, store=services.store, clock=services.clock,
             runs=FixtureRunLookup(s.db_path, catalog=getattr(services, "run_catalog", None)),
-            mode=remediation_mode,
+            mode=remediation_mode, trace=saga_span,
         )
     return _wired[key]
+
+
+def saga_span(name: str, **attrs: Any) -> Any:
+    """`saga.<step>` spans on the platform's own telemetry (R13; CONTRACTS.md span names)."""
+    from sardar.app.telemetry import span  # lazy: app imports this module
+
+    return span(name, **attrs)
 
 
 def remediation_mode() -> str:
