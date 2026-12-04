@@ -17,6 +17,7 @@ from sardar.domain.types import (
     PipelineContext,
     ReasoningResult,
     RequestObservation,
+    ScenarioRun,
     Span,
     StageResult,
     Status,
@@ -142,6 +143,10 @@ class IncidentCommand(Protocol):  # Sagor (driving port; API and worker change s
     ) -> Incident: ...  # InvalidTransition if not allowed
 
     def record(self, incident_id: str, event_type: str, actor: str, role: str, payload: dict) -> None: ...
+
+
+class RunCatalog(Protocol):  # Milon implements (scenario_runs table); worker uses it to load a run
+    def get_run(self, run_id: str) -> ScenarioRun | None: ...
 
 
 class Stage(Protocol):  # each stage owner builds their own stage class

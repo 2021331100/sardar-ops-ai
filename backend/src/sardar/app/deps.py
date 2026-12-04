@@ -7,6 +7,9 @@ owners as they land.
 
 from __future__ import annotations
 
+import importlib
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from sardar.app.config import load_yaml
@@ -74,3 +77,118 @@ def incident_command():
     autonomy_cfg = load_yaml("safety").get("autonomy")  # Ebratul's file; optional `autonomy.default`
     default = str(autonomy_cfg.get("default", "L1")) if isinstance(autonomy_cfg, dict) else "L1"
     return IncidentCommandService(s, s, s, clock(), default_autonomy=Autonomy(default))
+
+
+# ---------------------------------------------------------------- pipeline + worker wiring (step 3)
+#
+# Extension points owned by others. Each is optional until its owner lands it; the paths are fixed in
+# CONTRACTS.md §4 so nobody has to edit this file:
+#   - stage classes: STAGE_CLASSES below. A class with `from_services(services)` gets the Services bundle,
+#     otherwise it is built with no arguments.
+#   - RunCatalog (Milon):            sardar.adapters.ingest.runs:RunCatalogAdapter
+#   - job handlers (Ebratul, any):   <module>.JOB_HANDLERS = {"execute_action": fn, "verify": fn}
+#                                    <module>.PERIODIC = [fn, ...]   (e.g. approval timeouts)
+#                                    with fn(payload: dict, services: Services) -> None / fn(services) -> None
+
+STAGE_CLASSES: dict[str, str] = {
+    "collect": "sardar.domain.slo.stage:CollectStage",
+    "observe": "sardar.domain.slo.stage:ObserveStage",
+    "correlate": "sardar.domain.correlate.stage:CorrelateStage",
+    "attribute": "sardar.domain.attribution.stage:AttributeStage",
+    "decide": "sardar.domain.remediation.stage:DecideStage",
+    "remediate": "sardar.domain.remediation.stage:RemediateStage",
+    "verify": "sardar.domain.verify.stage:VerifyStage",
+    "learn": "sardar.domain.learn.stage:LearnStage",
+}
+RUN_CATALOG = "sardar.adapters.ingest.runs:RunCatalogAdapter"
+JOB_MODULES: tuple[str, ...] = (
+    "sardar.adapters.remediation.jobs",   # Ebratul: execute_action, verify, approval timeouts
+)
+
+
+def _import(path: str) -> Any:
+    module, _, attr = path.partition(":")
+    obj = importlib.import_module(module)
+    return getattr(obj, attr) if attr else obj
+
+
+def _optional(path: str) -> Any | None:
+    """Import an extension point; None only when its module is not there yet (other errors surface)."""
+    module = path.partition(":")[0]
+    try:
+        return _import(path)
+    except ModuleNotFoundError as exc:
+        if exc.name and (module == exc.name or module.startswith(exc.name + ".")):
+            return None
+        raise
+    except AttributeError:
+        return None
+
+
+class MissingRunCatalog:
+    """Used until Milon's RunCatalogAdapter exists: every lookup reports the run as unknown (never substituted)."""
+
+    def get_run(self, run_id: str):
+        return None
+
+
+@dataclass
+class Services:
+    """What stages and job handlers may use. Built once per process."""
+
+    store: Any
+    command: Any
+    clock: Any
+    run_catalog: Any
+    span: Callable[..., Any]
+
+    def enqueue(self, topic: str, payload: dict, job_id: str | None = None) -> str:
+        return self.store.enqueue(topic, payload, job_id=job_id)
+
+
+def services() -> Services:
+    from sardar.app.telemetry import span
+
+    s = store()
+    catalog_cls = _optional(RUN_CATALOG)
+    catalog = catalog_cls(s) if catalog_cls is not None else MissingRunCatalog()
+    return Services(store=s, command=incident_command(), clock=clock(), run_catalog=catalog, span=span)
+
+
+def pipeline_stage_names() -> list[str]:
+    names = load_yaml("adapters").get("pipeline", {}).get("stages")
+    return list(names) if names else list(STAGE_CLASSES)
+
+
+def build_pipeline(svc: Services):
+    from sardar.domain.pipeline import Pipeline
+
+    stages = []
+    for name in pipeline_stage_names():
+        if name not in STAGE_CLASSES:
+            raise ValueError(f"config/adapters.yaml: unknown pipeline stage {name!r}; known: {list(STAGE_CLASSES)}")
+        cls = _import(STAGE_CLASSES[name])
+        stages.append(cls.from_services(svc) if hasattr(cls, "from_services") else cls())
+    return Pipeline(stages, svc.command, span=svc.span)
+
+
+def worker_settings() -> dict[str, float]:
+    cfg = load_yaml("adapters").get("worker", {}) or {}
+    return {
+        "poll_seconds": float(cfg.get("poll_seconds", 0.5)),
+        "heartbeat_seconds": float(cfg.get("heartbeat_seconds", 5)),
+        "lease_seconds": float(cfg.get("lease_seconds", 60)),
+        "max_attempts": int(cfg.get("max_attempts", 5)),
+    }
+
+
+def extra_job_handlers() -> tuple[dict[str, Callable], list[Callable]]:
+    handlers: dict[str, Callable] = {}
+    periodic: list[Callable] = []
+    for module in JOB_MODULES:
+        mod = _optional(module)
+        if mod is None:
+            continue
+        handlers.update(getattr(mod, "JOB_HANDLERS", {}) or {})
+        periodic.extend(getattr(mod, "PERIODIC", []) or [])
+    return handlers, periodic

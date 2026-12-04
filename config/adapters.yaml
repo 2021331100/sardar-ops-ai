@@ -14,3 +14,12 @@ ports:
   notification: in_app      # in_app | log
   store: sqlite
   clock: frozen             # frozen (scenario sim_now) | system
+
+pipeline:                   # Pipes and Filters order is fixed; drop a stage here to end the chain earlier
+  stages: [collect, observe, correlate, attribute, decide, remediate, verify, learn]
+
+worker:
+  poll_seconds: 0.5
+  heartbeat_seconds: 5
+  lease_seconds: 60         # a crashed worker's job runs again after this
+  max_attempts: 5           # then the job is dead-lettered (visible on /platform)

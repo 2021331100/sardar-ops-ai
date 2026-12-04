@@ -13,7 +13,7 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sardar.adapters.store.migrate import connect
@@ -230,3 +230,122 @@ class SqliteStore:
                 (entity_id, entity_id),
             ).fetchall()
         return [_row_to_event(r) for r in rows]
+
+    # ------------------------------------------------------------ outbox / job queue (step 3)
+    # Jobs come from append(..., outbox=[...]) (same transaction as the state change) or enqueue().
+    # A worker claims one with a lease; a crashed worker's lease expires and the job runs again.
+    # Side effects must be idempotent (Ebratul's idempotency_keys), the queue only guarantees at-least-once.
+
+    def enqueue(self, topic: str, payload: dict, *, job_id: str | None = None) -> str:
+        """Add a job outside a state change (e.g. scenario replay -> run_pipeline). Same job_id twice = one job."""
+        job_id = job_id or self.next_id("job")
+        with self._tx() as conn:
+            conn.execute(
+                "INSERT INTO outbox(id, event_id, topic, payload_json, created_at) VALUES (?, NULL, ?, ?, ?) "
+                "ON CONFLICT(id) DO NOTHING",
+                (job_id, topic, json.dumps(to_jsonable(payload), sort_keys=True), iso(datetime.now(UTC))),
+            )
+        return job_id
+
+    def claim_next(self, topics: list[str], owner: str, lease_seconds: float = 60.0,
+                   now: datetime | None = None) -> dict | None:
+        """Atomically take the oldest pending job of `topics` whose lease is free or expired."""
+        if not topics:
+            return None
+        now = now or datetime.now(UTC)
+        until = iso(now + timedelta(seconds=lease_seconds))
+        marks = ",".join("?" * len(topics))
+        with self._tx() as conn:
+            row = conn.execute(
+                f"SELECT id FROM outbox WHERE dispatched_at IS NULL AND topic IN ({marks}) "
+                "AND (lease_until IS NULL OR lease_until < ?) ORDER BY created_at, rowid LIMIT 1",
+                (*topics, iso(now)),
+            ).fetchone()
+            if row is None:
+                return None
+            job = conn.execute(
+                "UPDATE outbox SET lease_owner = ?, lease_until = ?, attempts = attempts + 1 WHERE id = ? "
+                "RETURNING id, event_id, topic, payload_json, created_at, attempts",
+                (owner, until, row[0]),
+            ).fetchone()
+        id_, event_id, topic, payload_json, created_at, attempts = job
+        return {"id": id_, "event_id": event_id, "topic": topic, "payload": json.loads(payload_json),
+                "created_at": created_at, "attempts": attempts}
+
+    def complete_job(self, job_id: str, owner: str) -> bool:
+        """Mark done. False if this worker no longer holds the lease (another worker took it over)."""
+        with self._tx() as conn:
+            cur = conn.execute(
+                "UPDATE outbox SET dispatched_at = ?, lease_until = NULL, last_error = NULL "
+                "WHERE id = ? AND lease_owner = ? AND dispatched_at IS NULL",
+                (iso(datetime.now(UTC)), job_id, owner),
+            )
+        return cur.rowcount == 1
+
+    def fail_job(self, job_id: str, owner: str, error: str, max_attempts: int = 5,
+                 retry_after_seconds: float = 2.0, now: datetime | None = None) -> str:
+        """Record a failure. Returns 'retry' (lease released after a short delay) or 'dead' (stopped retrying)."""
+        now = now or datetime.now(UTC)
+        with self._tx() as conn:
+            row = conn.execute("SELECT attempts FROM outbox WHERE id = ? AND lease_owner = ?",
+                               (job_id, owner)).fetchone()
+            if row is None:
+                return "lost"
+            if row[0] >= max_attempts:
+                conn.execute(
+                    "UPDATE outbox SET dispatched_at = ?, lease_until = NULL, last_error = ? WHERE id = ?",
+                    (iso(now), f"dead-letter after {row[0]} attempts: {error}", job_id),
+                )
+                return "dead"
+            conn.execute(
+                "UPDATE outbox SET lease_until = ?, last_error = ? WHERE id = ?",
+                (iso(now + timedelta(seconds=retry_after_seconds)), error, job_id),
+            )
+            return "retry"
+
+    def queue_stats(self, now: datetime | None = None) -> dict:
+        """Queue depth, oldest pending age, dead letters - for /platform/status and alert #2."""
+        now = now or datetime.now(UTC)
+        with self._conn() as conn:
+            depth, oldest = conn.execute(
+                "SELECT COUNT(*), MIN(created_at) FROM outbox WHERE dispatched_at IS NULL"
+            ).fetchone()
+            (dead,) = conn.execute(
+                "SELECT COUNT(*) FROM outbox WHERE last_error LIKE 'dead-letter%'"
+            ).fetchone()
+            by_topic = dict(conn.execute(
+                "SELECT topic, COUNT(*) FROM outbox WHERE dispatched_at IS NULL GROUP BY topic"
+            ).fetchall())
+        age = (now - parse_dt(oldest)).total_seconds() if oldest else 0.0
+        return {"depth": depth, "oldest_age_seconds": round(age, 1), "dead_letters": dead, "by_topic": by_topic}
+
+    def job(self, job_id: str) -> dict | None:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT id, topic, payload_json, created_at, lease_owner, dispatched_at, attempts, last_error "
+                "FROM outbox WHERE id = ?", (job_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        keys = ("id", "topic", "payload", "created_at", "lease_owner", "dispatched_at", "attempts", "last_error")
+        out = dict(zip(keys, row, strict=True))
+        out["payload"] = json.loads(out["payload"])
+        return out
+
+    # ------------------------------------------------------------ heartbeats
+    def beat(self, component: str, instance: str, info: dict | None = None) -> None:
+        with self._tx() as conn:
+            conn.execute(
+                "INSERT INTO heartbeats(component, instance, beat_at, info_json) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(component) DO UPDATE SET instance=excluded.instance, beat_at=excluded.beat_at, "
+                "info_json=excluded.info_json",
+                (component, instance, iso(datetime.now(UTC)), json.dumps(info or {})),
+            )
+
+    def last_beat(self, component: str) -> dict | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT instance, beat_at, info_json FROM heartbeats WHERE component = ?",
+                               (component,)).fetchone()
+        if row is None:
+            return None
+        return {"instance": row[0], "beat_at": parse_dt(row[1]), "info": json.loads(row[2])}
