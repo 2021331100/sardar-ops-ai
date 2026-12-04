@@ -1,0 +1,15 @@
+[Unit]
+Description=SARDAR OPS AI API instance on port %i (hackathon demo)
+After=network.target
+
+[Service]
+WorkingDirectory=/srv/sardar-ops-ai/app
+Environment=PYTHONPATH=/srv/sardar-ops-ai/app/backend/src
+Environment=SARDAR_INSTANCE=api-%i
+ExecStart=/srv/sardar-ops-ai/app/backend/.venv/bin/uvicorn sardar.app.main:app --host 127.0.0.1 --port %i
+Restart=always
+RestartSec=3
+MemoryMax=512M
+
+[Install]
+WantedBy=multi-user.target

@@ -17,6 +17,7 @@
 `backend/migrations/10_milon_*.sql`, `backend/tests/slo/**`, `tests/acceptance/test_{B,C,D,E,N}.py`
 `config/slo.yaml`, `docs/EVIDENCE.md`
 `frontend/src/features/{slo,impact,scenarios}/**`
+**VPS deployment:** `deploy/vps/**`, `docs/DEPLOY.md`, আর VPS-এ আমাদের সব জিনিস (`/srv/sardar-ops-ai`, `sardar-api@*`, `sardar-worker`, nginx site `sardar-ops-ai*`)
 
 **ধরবে না:** lifecycle বা incident state (Sagor-এর `IncidentCommand` ব্যবহার করবে), log/span/change টেবিল (Omi), `src/ui/**` (Ebratul)।
 
@@ -90,6 +91,15 @@
 - [ ] R8 UI: `/slo`-এ 72h chart, scrape gap হালকা ছায়া, counter reset marker, merchant breakdown, latency SLI কলাম।
 - [ ] `docs/EVIDENCE.md`: environment, workload, steps, expected, observed, raw output, limitation। প্রতিটা লাইনে **implemented / simulated / measured / proposed** লেবেল (statement §14D)। সবার কাছ থেকে লাইন নাও।
 - [ ] ADR-0003: "Exclusions, budgeting ও ladder কেন configuration-এ" (Strategy + Specification)।
+
+### VPS deployment (সবসময়, যখন main-এ নতুন কিছু merge হয়)
+বিস্তারিত ও নিয়ম: `docs/DEPLOY.md`। URL: https://mucse.acllubricants.com (IP: `82.112.237.249:8220`)।
+- [x] প্রথম deploy: ২টা API instance + worker (systemd), nginx :8220 ও domain, Let's Encrypt SSL, SQLite `data/sardar.db`
+- [ ] main-এ merge হলেই `bash deploy/vps/deploy.sh`; `DEPLOYED_COMMIT` মিলিয়ে দেখো
+- [ ] `.env`-এ `ANTHROPIC_API_KEY` (Omi-র কাছ থেকে নাও), তারপর তিনটা service restart
+- [ ] Access control (basic-auth) — demo-র আগে
+- [ ] Freeze-এর পর frozen commit deploy করে judges-কে URL আর commit hash দাও
+- **সাবধান:** VPS-এ আরও অনেক production app আছে। শুধু আমাদের জিনিস ধরবে, nginx বদলালে আগে `nginx -t`, `apt` চালাবে না, `data/` আর `.env` কখনো মুছবে না।
 
 ---
 
