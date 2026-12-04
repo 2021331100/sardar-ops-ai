@@ -117,6 +117,8 @@ export interface LongIndicator {
   kind: string;
   group_by: string | null;
   budgeting_method: string;
+  scope: "user" | "internal";
+  assumption: string | null;
   objective: number;
   first_page: number | null;
   alerts: { kind: string; fired_at: string; cleared_at: string | null }[];

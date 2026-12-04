@@ -158,6 +158,7 @@ def long_window_doc(run_id: str, cfg: ObserveConfig) -> dict[str, Any] | None:
                               "page": r.page})
         out["indicators"].append({
             "id": spec.id, "kind": spec.kind, "group_by": spec.group_by, "budgeting_method": spec.budgeting_method,
+            "scope": spec.scope, "assumption": spec.assumption or None,
             "objective": spec.objective, "first_page": None if spec.group_by else ev.first_page(),
             "alerts": [{"kind": k, "fired_at": timeline.time_of(f), "cleared_at": timeline.time_of(c) if c else None}
                        for k, f, c in ([] if spec.group_by else ev.alert_timeline())],
