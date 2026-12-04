@@ -47,7 +47,34 @@ def attribution_ports(services: Any) -> dict[str, Any]:
         "stop_reason": lambda incident_id: takeover_reason(services.store, incident_id),
         "autonomy": lambda incident_id: _autonomy(services, incident_id),
         "learned_rules": LearningStore(services.store.db_path).rules,
+        "allowed_actions": allowed_plan_actions(agent_cfg),
+        "prior_proposals": lambda incident_id: prior_proposals(services.store, incident_id),
     }
+
+
+def allowed_plan_actions(agent_cfg: dict) -> list[str]:
+    """Actions a proposed plan may name: the recovery ladder and the write tools.
+
+    Naming one is only a proposal; whether it runs is decided by the safety chain.
+    """
+    per_action = (agent_cfg.get("autonomy", {}) or {}).get("per_action", {}) or {}
+    write = (agent_cfg.get("tools", {}) or {}).get("write", []) or []
+    return sorted({*per_action, *write})
+
+
+def prior_proposals(store: Any, incident_id: str) -> list[str]:
+    """Digests of proposals the agent already handed over on this incident (identical-plan budget)."""
+    from sardar.domain.agent.loop import PROPOSE_TOOLS, proposal_key
+
+    out = []
+    for event in store.history(incident_id):
+        p = event.payload
+        if event.type != "agent_step" or p.get("stage") != "agent" or p.get("tool") not in PROPOSE_TOOLS:
+            continue
+        if any(g.get("verdict") == "reject" for g in p.get("guardrails", [])):
+            continue  # a rejected answer was never handed over
+        out.append(proposal_key(p["tool"], p.get("args") or {}))
+    return out
 
 
 def _policy(services: Any) -> Any | None:

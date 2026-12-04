@@ -50,6 +50,8 @@ class AttributeStage:
         stop_reason: Callable[[str], str | None] | None = None,
         autonomy: Callable[[str], str] | None = None,
         learned_rules: Callable[[], list[LearnedRule]] | None = None,
+        allowed_actions: list[str] | None = None,
+        prior_proposals: Callable[[str], list[str]] | None = None,
     ) -> None:
         self.logs = logs
         self.traces = traces
@@ -63,6 +65,8 @@ class AttributeStage:
         self.stop_reason = stop_reason or (lambda _incident_id: None)
         self.autonomy = autonomy
         self.learned_rules = learned_rules
+        self.allowed_actions = allowed_actions
+        self.prior_proposals = prior_proposals or (lambda _incident_id: [])
 
     @classmethod
     def from_services(cls, services) -> AttributeStage:
@@ -88,7 +92,7 @@ class AttributeStage:
             and bool(self.config.get("run_agent", True))
         )
 
-    def _run_agent(self, ctx: PipelineContext, att, lookback, outcome) -> list[DomainEvent]:
+    def _run_agent(self, ctx: PipelineContext, att, lookback, outcome, stored: set[str]) -> list[DomainEvent]:
         """Let the agent investigate with read tools; it may propose, never decide (R15)."""
         run, incident = ctx.run, ctx.incident
         tools = build_read_tools(
@@ -114,10 +118,12 @@ class AttributeStage:
             allowed_tools=list(self.allowed_tools or []),
             budget=AgentBudget.from_config(self.budget or {}),
             clock=self.clock,
-            known_ids=served,
+            known_ids=served | stored,  # an id the agent cites must exist in this run's records
             flagged_ids={ref.id for ref, _ in outcome.injection},
             should_stop=lambda: self.stop_reason(incident.id),
             autonomy=level,
+            allowed_actions=self.allowed_actions,
+            prior_proposals=self.prior_proposals(incident.id),
         )
         events = [self._event(EventType.AGENT_STEP, to_jsonable(s)) for s in result.steps]
         events += [self._event(EventType.GUARDRAIL_TRIGGERED, g) for g in result.guardrail_events]
@@ -156,8 +162,8 @@ class AttributeStage:
         outcome = attribute(inputs, failure_window_points=int(self.config.get("failure_window_points", 60)))
         att = outcome.attribution
         guardrail_events: list[dict] = []
+        served = {r.id for r in [*inputs.spans, *inputs.logs, *inputs.changes, *inputs.metrics]}
         if self.reasoning is not None:
-            served = {r.id for r in [*inputs.spans, *inputs.logs, *inputs.changes, *inputs.metrics]}
             cause_change = next((c for c in changes if att.cause and c.id == att.cause.change_event_id), None)
             att, guardrail_events = enrich(att, self.reasoning, served.__contains__, cause_change)
         learned: list[Applied] = []
@@ -173,7 +179,7 @@ class AttributeStage:
             for ref, patterns in outcome.injection
         ]
         if ctx.incident is not None and self._agent_enabled():
-            events += self._run_agent(ctx, att, lookback, outcome)
+            events += self._run_agent(ctx, att, lookback, outcome, served)
             att = ctx.attribution  # may carry the agent's stop note
         verdict_event = EventType.CAUSE_ATTRIBUTED if att.verdict == ATTRIBUTED else EventType.CAUSE_DECLINED
         events.append(

@@ -92,6 +92,7 @@ def calibrate(fixtures: Path, cases: list[dict], repo_root: Path, config: dict |
 def main(argv: list[str] | None = None) -> None:
     from sardar.adapters.reasoning.learning_store import LearningStore
     from sardar.adapters.remediation.factory import fixtures_root
+    from sardar.adapters.store.migrate import migrate
     from sardar.app.config import REPO_ROOT, load_yaml, settings
     from sardar.app.deps import clock
 
@@ -100,6 +101,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--fixtures", type=Path, default=None)
     args = parser.parse_args(argv)
     s = settings()
+    migrate(s.db_path)  # idempotent; a fresh checkout has no tables yet
     root = args.fixtures or fixtures_root(s.fixtures_dir, s.repo_root)
     cfg: dict[str, Any] = load_yaml("agent")
     results = calibrate(
