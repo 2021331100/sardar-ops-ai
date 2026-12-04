@@ -1,4 +1,4 @@
-# Owner: Sagor. Backend: ruff + pytest. Frontend: typecheck, design-system tests (style guard), build.
+# Owner: Sagor. Backend: ruff, unique test names, pytest. Windows: app import smoke. Frontend: typecheck, design-system tests (style guard), build.
 name: ci
 on:
   push:
@@ -16,7 +16,27 @@ jobs:
       - run: git clone --depth 1 https://github.com/LotifurShabbir/pset_final.git pset_final
       - run: cp -r pset_final/fixtures fixtures
       - run: backend/.venv/bin/ruff check backend
+      # Test folders have no __init__.py, so two test files with one name in different folders stop
+      # pytest at collection ("import file mismatch") and no test runs. Name the clash plainly here.
+      - name: test file names are unique
+        run: |
+          dupes=$(find backend/tests -name 'test_*.py' -printf '%f\n' | sort | uniq -d)
+          if [ -n "$dupes" ]; then
+            for name in $dupes; do find backend/tests -name "$name"; done
+            echo "::error::Two test files share a name (see above). Rename yours, e.g. tests/slo/test_observe_<topic>.py"
+            exit 1
+          fi
       - run: cd backend && .venv/bin/pytest
+  windows-import:
+    # CI runs on Linux; this catches POSIX-only imports (fcntl, termios, ...) that stop the app loading on Windows.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e backend
+      - run: python -c "import sardar.app.main, sardar.app.worker; print('app and worker import on Windows')"
   frontend:
     runs-on: ubuntu-latest
     defaults:
