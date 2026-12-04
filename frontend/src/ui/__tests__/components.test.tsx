@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Button, Checkbox, ConfirmDialog, SeverityBadge, StatusBadge, Table, Tabs, Timestamp, type Column } from "../index";
+import { Button, Checkbox, ConfirmDialog, SeverityBadge, StatusBadge, Table, Tabs, Timestamp, Tooltip, type Column } from "../index";
 
 afterEach(cleanup);
 
@@ -134,5 +134,24 @@ describe("Checkbox", () => {
     expect(onChange).toHaveBeenLastCalledWith(true);
     expect(box.getAttribute("aria-describedby")).toBeTruthy();
     expect(screen.getByText("Exclude canary requests").id).toBe(box.getAttribute("aria-describedby"));
+  });
+});
+
+describe("Tooltip", () => {
+  it("opens to the right of its anchor, centred on it, for icon-only navigation", () => {
+    render(
+      <Tooltip content="Incidents" side="right">
+        <button type="button">i</button>
+      </Tooltip>,
+    );
+    const anchor = screen.getByRole("button").parentElement!;
+    anchor.getBoundingClientRect = () => ({ left: 10, right: 50, top: 100, bottom: 120, width: 40, height: 20 }) as DOMRect;
+    fireEvent.mouseEnter(anchor);
+    const tip = screen.getByText("Incidents");
+    expect(tip.style.left).toBe("56px");
+    expect(tip.style.top).toBe("110px");
+    expect(tip.style.transform).toBe("translate(0, -50%)");
+    fireEvent.mouseLeave(anchor);
+    expect(screen.queryByText("Incidents")).toBeNull();
   });
 });

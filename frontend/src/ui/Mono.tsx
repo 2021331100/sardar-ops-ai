@@ -3,7 +3,7 @@ import { cx } from "./lib/cx";
 
 export interface MonoProps {
   children: ReactNode;
-  /** "sm" is the 12px mono used for IDs in body text; "inherit" keeps the surrounding size (e.g. a page title). */
+  /** "sm" is the 13px mono used for IDs in body text; "inherit" keeps the surrounding size (e.g. a page title). */
   size?: "sm" | "inherit";
   muted?: boolean;
   title?: string;

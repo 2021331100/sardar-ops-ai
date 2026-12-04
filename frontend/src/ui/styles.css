@@ -14,8 +14,8 @@ html {
   background: var(--bg);
   color: var(--text);
   font-family: var(--ui-font-sans);
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 14px;
+  line-height: 21px;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }

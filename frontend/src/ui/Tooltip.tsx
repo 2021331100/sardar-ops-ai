@@ -5,8 +5,8 @@ import { cx } from "./lib/cx";
 export interface TooltipProps {
   content: ReactNode;
   children: ReactNode;
-  /** Preferred side; flips to the other side when there is no room. */
-  side?: "top" | "bottom";
+  /** Preferred side; top/bottom flip when there is no room. "right" is for icon-only navigation. */
+  side?: "top" | "bottom" | "right";
   /** Lets a caller point aria-describedby at the tooltip text. */
   id?: string;
   className?: string;
@@ -15,7 +15,7 @@ export interface TooltipProps {
 interface Position {
   left: number;
   top: number;
-  side: "top" | "bottom";
+  side: "top" | "bottom" | "right";
 }
 
 const GAP = 6;
@@ -32,6 +32,10 @@ export function Tooltip({ content, children, side = "top", id, className }: Tool
     const el = anchor.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
+    if (side === "right") {
+      setPos({ left: r.right + GAP, top: r.top + r.height / 2, side: "right" });
+      return;
+    }
     const roomAbove = r.top > 40;
     const actual = side === "top" ? (roomAbove ? "top" : "bottom") : window.innerHeight - r.bottom > 40 ? "bottom" : "top";
     setPos({
@@ -79,7 +83,8 @@ export function Tooltip({ content, children, side = "top", id, className }: Tool
               position: "fixed",
               left: pos.left,
               top: pos.top,
-              transform: pos.side === "top" ? "translate(-50%, -100%)" : "translate(-50%, 0)",
+              transform:
+                pos.side === "top" ? "translate(-50%, -100%)" : pos.side === "right" ? "translate(0, -50%)" : "translate(-50%, 0)",
             }}
             className="pointer-events-none z-[60] w-max max-w-[320px] rounded-sm bg-text px-2 py-1 text-sm text-on-accent"
           >
