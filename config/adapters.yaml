@@ -23,3 +23,17 @@ worker:
   heartbeat_seconds: 5
   lease_seconds: 60         # a crashed worker's job runs again after this
   max_attempts: 5           # then the job is dead-lettered (visible on /platform)
+
+platform:                   # the platform's own observability (R13, statement §14B)
+  alert_eval_seconds: 10    # worker and every API instance evaluate; one state change = one event
+  instance_stale_seconds: 15
+  alerts:
+    stall_after_seconds: 15     # dead-man's switch: no worker heartbeat for this long
+    queue_age_seconds: 60       # or the oldest queued job waits longer than this
+    revert_window_seconds: 900  # a controller revert keeps alert 3 firing this long
+  own_slo:
+    window_minutes: 60
+    availability: 0.99          # non-5xx share of all /api requests
+    latency_route: /api/incidents
+    latency_p95_ms: 300
+    min_samples: 20             # fewer samples: "not enough data", never a made-up pass

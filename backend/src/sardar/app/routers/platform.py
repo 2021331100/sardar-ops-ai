@@ -15,11 +15,12 @@ from __future__ import annotations
 import sqlite3
 from datetime import UTC, datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
 from sardar.adapters.resilience import breaker_snapshots
 from sardar.adapters.store.migrate import pending
+from sardar.app import platform_ops, telemetry
 from sardar.app.config import settings
 from sardar.app.deps import adapter_choices, fixture_reading, store, worker_settings
 
@@ -109,4 +110,32 @@ def platform_status() -> dict:
         "worker": worker,
         "queue": queue,
         "breakers": breakers,
+        **_metrics(readable),
     }
+
+
+def _metrics(readable: bool) -> dict:
+    """R13 / §14B numbers. Empty when the store is unreadable (the status itself must still answer)."""
+    if not readable:
+        return {"instances": [], "api": None, "actions": None, "alerts": [], "telemetry_dropped": telemetry.dropped()}
+    s = store()
+    return {
+        "instances": platform_ops.instances(s),
+        "api": platform_ops.api_metrics(s),
+        "actions": platform_ops.action_counts(s),
+        "alerts": [{k: a[k] for k in ("name", "state", "value", "last_fired_at", "last_cleared_at")}
+                   for a in s.alerts()],
+        "telemetry_dropped": telemetry.dropped(),
+    }
+
+
+@router.get("/platform/alerts")
+def platform_alerts() -> list[dict]:
+    """The three §14B alerts: condition, window, recovery, state, last fire/clear, evidence and history."""
+    return platform_ops.alerts_view(store())
+
+
+@router.get("/platform/spans")
+def platform_spans(limit: int = Query(50, ge=1, le=500), prefix: str | None = None) -> list[dict]:
+    """Latest finished spans of every process (stage.*, job.*, tool.*, llm.*, http ...), newest first."""
+    return store().recent_spans(limit=limit, prefix=prefix)

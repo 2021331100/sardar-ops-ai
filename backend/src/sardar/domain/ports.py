@@ -124,6 +124,8 @@ class IncidentViews(Protocol):  # Sagor (CQRS read side: the incidents_view proj
 
     def incidents_by_signature(self, signature: str) -> list[Incident]: ...  # newest first
 
+    def incidents_by_group(self, run_id: str, group_key: str) -> list[Incident]: ...  # alert storm (O), newest first
+
     def history(self, entity_id: str) -> list[DomainEvent]: ...  # entity_id match OR correlation_id match
 
 
