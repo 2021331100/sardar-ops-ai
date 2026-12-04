@@ -1,5 +1,5 @@
 # Omi evidence: Correlate, Attribute, Learn, guardrails
-generated 2026-12-04T17:38:16+00:00 at commit 977480c; Windows 11; Python 3.13.1
+generated 2026-12-04T18:50:34+00:00 at commit ee2ceb2; Windows 11; Python 3.13.1
 
 ## 1. Attribution on the production path (R2, R9, R10)
 replay -> worker -> Observe -> Correlate -> Attribute; reasoning by rules (no key); every cited log, span
@@ -64,6 +64,7 @@ tests/acceptance/test_Q.py: .. [100%]
 tests/acceptance/test_P.py: .. [100%]
 tests/attribution/test_attribution_review_fixes.py: ............... [100%]
 tests/attribution/test_anomaly_scope.py: ......................... [100%]
+tests/attribution/test_model_reading.py: ................. [100%]
 tests/attribution/test_claude_sdk_wire.py: ....... [100%]
 tests/attribution/test_live_adapters.py: ........ [100%]
 

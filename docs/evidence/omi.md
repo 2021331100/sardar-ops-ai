@@ -33,6 +33,7 @@ Nothing in the script names a record ID, a SHA or a number. Incidents are found 
 | Architecture test (`sardar/domain/**` imports only the standard library, `domain/attribution/scope.py` included) | measured | passes |
 | `tests/attribution/test_anomaly_scope.py`: B, E, H, J, N, L as latency, calibration through Observe; organizer and seed 7 | measured | 25 passed |
 | `tests/attribution/test_attribution_review_fixes.py`: every finding of review #19 | measured | 15 passed |
+| `tests/attribution/test_model_reading.py`: the model reads what the rules cannot (statement §7): an unfamiliar proxy log, and the owner as a second reader | measured | 17 passed |
 | `tests/acceptance/test_R.py`, `test_Q.py`, `test_P.py` | measured | 1, 2 and 2 passed |
 | `tests/attribution/test_claude_sdk_wire.py`: the model adapter through the real SDK with HTTP mocked | measured | 7 passed |
 | `tests/attribution/test_live_adapters.py`: Loki and Tempo | measured | 8 passed |
@@ -81,6 +82,20 @@ Section 4 of the raw output. Scenario R replays the organizer's faulty model out
 - the same plan repeated is stopped by the budget, which escalates with the trajectory
 
 No fault output is acted on, and the rules attribution is unchanged. Scenario Q flags the injected instructions and records them as evidence. **Label:** measured (`test_R.py`, `test_Q.py`).
+
+## Statement §7: what the model reads that a rule cannot
+
+`domain/attribution/model_reading.py`, design in [AI.md](../AI.md) and [ADR-0004](../adr/0004-guardrails-outside-model.md). Measured with a stand-in model in `test_model_reading.py`:
+
+| Case | Result | Label |
+|---|---|---|
+| A proxy library's own JSON error that says "connection termination" (added to scenario A) | No text rule reads it. `classify_log` reads it as pool_overflow, the output guardrail passes it, and it is added to the cause as "read by the model, not by a rule". The verdict and the cause are unchanged. | measured |
+| The same line read as another mode, or as unknown | The line is kept for manual review in the unknowns; the verdict is unchanged | measured |
+| An invented id, an unknown mode, text that is not JSON, or a reading that does not cite its line | Rejected at the output layer (`evidence_exists`, `schema`, `json_parse`, `evidence_scope`) and recorded; the line is kept for manual review | measured |
+| Owner on scenario I: the model names caller payments-api, callee ledger-service, and the sibling kyc-service as not involved | The cause carries "model agrees" | measured |
+| Owner disagreement: another callee, another caller, the owner called uninvolved, or the top candidate not supported | No cause is named: `needs_choice`, both readings in `missing_evidence`, and the incident goes to NEEDS_REVIEW | measured |
+| No key, or the rules fallback | Neither reading runs, so the replay output above is unchanged | measured |
+| A live model run of both readings | Needs the key on the VPS | proposed |
 
 ## Live logs and traces
 

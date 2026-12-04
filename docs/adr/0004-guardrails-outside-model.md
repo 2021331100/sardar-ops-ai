@@ -26,6 +26,13 @@ Each rejection names its layer and guard, and keeps the raw model output so a re
 
 The decisions that matter most come from rules, not the model: the failure mode (`response_flags × reporter`), whether a change can cause that mode (mechanism, object and direction), the ranking, and declining when evidence is missing. The model adds intent assessment, the reading of unfamiliar logs, owner reasoning and the narrative. All of these pass the same guardrails, and a human confirms the result (L1).
 
+Two of these readings feed the decision, and only in the safe direction (`domain/attribution/model_reading.py`):
+
+- **Unfamiliar logs (`classify_log`).** Text rules map only wording with one meaning. A failing line with no response flag and no rule match goes to the model, which must cite that line. If its mode matches the rules' mode, it becomes model-produced evidence on the cause. If not, the line is kept for manual review. A log reading never changes the verdict.
+- **Owner (`attribute` as a second reader).** The model gets the dependency graph from the spans, not the rules' answer, and names the caller, the callee and the services not involved. Agreement is recorded on the cause. A disagreement withholds the cause (`needs_choice`) and sends the incident to a human. The model can stop a cause from being named, but it can never name one.
+
+A rules answer (no key, or the fallback) is never counted as a second reading.
+
 ## Consequences
 
 - When the model is unavailable or rejected, the rules result still runs. The record is marked `AI_UNAVAILABLE` or routed to manual review, and the input is preserved.
