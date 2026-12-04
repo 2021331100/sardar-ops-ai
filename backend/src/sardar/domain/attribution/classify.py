@@ -113,6 +113,14 @@ _TEXT_RULES: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+def expected_metrics(mode: str | None) -> tuple[str, ...]:
+    """Distinguishing metrics a failure mode should leave behind (empty when none is known)."""
+    for _flag, rule_mode, _why, metrics in _FLAG_RULES:
+        if rule_mode == mode:
+            return metrics
+    return ()
+
+
 def flag_from_log_text(text: str | None) -> str | None:
     """Infer a response flag from an unstructured proxy log message.
 

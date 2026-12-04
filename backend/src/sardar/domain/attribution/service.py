@@ -1,0 +1,298 @@
+"""Attribution use case: evidence records in, a contract ``Attribution`` out.
+
+Pure function over the records the ports returned (``Span``, ``LogLine``,
+``ChangeEvent``, ``MetricSample``). No I/O and no scenario knowledge: the failure
+mode, the callee and the candidates all come from the records themselves.
+
+Every ``EvidenceRef`` names a record id the caller actually received, so the
+evidence drawer can open it. When a kind of evidence is missing, the gap is
+listed rather than papered over.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+
+from ..agent.injection import detect_injection
+from ..correlate.join import CorrelationBundle, correlate, dominant
+from ..types import (
+    Attribution,
+    Candidate,
+    ChangeEvent,
+    EvidenceKind,
+    EvidenceRef,
+    LogLine,
+    MetricSample,
+    RuledOut,
+    Span,
+)
+from .classify import expected_metrics, flag_from_log_text
+from .profile import FailureProfile, counter_increase, profile_from_calls, profile_from_counters
+from .rank import ATTRIBUTED, DECLINED, NEEDS_CHOICE, RankResult, rank_candidates
+
+REQUEST_COUNTER = "istio_requests_total"
+_MODE_FLAG = {
+    "pool_overflow": "UO",
+    "host_ejection": "UH",
+    "deadline": "UT",
+    "retry_exhausted": "URX",
+    "rate_limited": "RL",
+    "upstream_reset": "UC",
+}
+_MAX_REFS = 5
+
+
+@dataclass(frozen=True)
+class AttributionInputs:
+    spans: list[Span]
+    logs: list[LogLine]
+    changes: list[ChangeEvent]
+    metrics: list[MetricSample]
+    window_end: datetime
+    sources_searched: list[str]
+    queries: dict[str, str] = field(default_factory=dict)  # kind -> query text shown with the evidence
+
+
+@dataclass
+class AttributionOutcome:
+    attribution: Attribution
+    bundle: CorrelationBundle
+    profile: FailureProfile
+    rank: RankResult
+    injection: list[tuple[EvidenceRef, list[str]]]  # flagged record, matched patterns
+
+
+# ------------------------------------------------------------------ metrics
+@dataclass
+class _Series:
+    name: str
+    labels: dict[str, str]
+    samples: list[MetricSample]
+
+    @property
+    def values(self) -> list[float | None]:
+        return [s.value for s in self.samples]
+
+
+def _group_series(metrics: list[MetricSample]) -> list[_Series]:
+    groups: dict[tuple, _Series] = {}
+    for m in sorted(metrics, key=lambda s: (s.window_start, s.id)):
+        key = (m.name, tuple(sorted(m.labels.items())))
+        groups.setdefault(key, _Series(m.name, dict(m.labels), [])).samples.append(m)
+    return list(groups.values())
+
+
+def _signals(series: list[_Series], points: int) -> tuple[dict[str, float], dict[str, list[str]]]:
+    """Value per metric name: one-sample series as-is, multi-sample series as a counter increase."""
+    values: dict[str, float] = {}
+    ids: dict[str, list[str]] = {}
+    for s in series:
+        if s.name == REQUEST_COUNTER:
+            continue
+        if len(s.samples) == 1:
+            v = s.samples[0].value or 0.0
+        else:
+            v = counter_increase(s.values[-(points + 1) :])[0]
+        values[s.name] = values.get(s.name, 0.0) + v
+        if v:
+            ids.setdefault(s.name, []).append(s.samples[-1].id)
+    return values, ids
+
+
+# ------------------------------------------------------------------ evidence
+def _refs(kind: EvidenceKind, ids: list[str], query: str | None, note: str) -> list[EvidenceRef]:
+    seen: list[str] = []
+    for i in ids:
+        if i and i not in seen:
+            seen.append(i)
+    return [EvidenceRef(kind=kind, id=i, query=query, note=note) for i in seen[:_MAX_REFS]]
+
+
+def _mode_logs(logs: list[LogLine], bundle: CorrelationBundle, flag: str | None) -> list[str]:
+    joined = [lid for call in bundle.failing_calls for lid in call.log_ids]
+    if joined:
+        return joined
+    out = []
+    for line in logs:
+        flags = str(line.attrs.get("response_flags") or "")
+        if (flag and flag in flags.split(",")) or (flag and flag_from_log_text(line.message) == flag):
+            out.append(line.id)
+    return out
+
+
+def _intent(change: ChangeEvent | None) -> tuple[str | None, str | None]:
+    if change is None:
+        return None, None
+    if change.is_emergency or change.change_record:
+        ref = change.change_record or "emergency flag"
+        return "deliberate_mitigation", f"change is linked to an emergency record ({ref})"
+    return "unknown", "no change record or emergency flag; intent needs the reasoning step or a human"
+
+
+def _narrative(
+    verdict: str,
+    mode: str | None,
+    callee: str | None,
+    cause: Candidate | None,
+    question: str | None,
+    missing: list[str],
+) -> str:
+    where = callee or "the failing upstream"
+    if verdict == ATTRIBUTED and cause is not None:
+        return (
+            f"Failures to {where} are {mode}. {cause.object_ref} {cause.field} changed "
+            f"{cause.previous} -> {cause.current}; {cause.reason}."
+        )
+    if verdict == NEEDS_CHOICE:
+        return question or f"More than one change could explain the {mode} failures to {where}."
+    return f"No cause is attributed for the {mode or 'unclassified'} failures to {where}: " + "; ".join(
+        missing
+    )
+
+
+# ------------------------------------------------------------------ use case
+def attribute(
+    inputs: AttributionInputs, *, failure_window_points: int = 60, produced_by: str = "rules"
+) -> AttributionOutcome:
+    span_dicts = [asdict(s) for s in inputs.spans]
+    log_dicts = [asdict(x) for x in inputs.logs]
+    change_dicts = [asdict(c) for c in inputs.changes]
+    by_change = {c.id: c for c in inputs.changes}
+
+    bundle = correlate(span_dicts, log_dicts)
+    profile = profile_from_calls(bundle)
+    series = _group_series(inputs.metrics)
+    counters = [
+        {"name": s.name, "labels": s.labels, "values": s.values} for s in series if s.name == REQUEST_COUNTER
+    ]
+    if counters:
+        from_counters = profile_from_counters(counters, failure_window_points, REQUEST_COUNTER)
+        if from_counters.mode:
+            profile = from_counters
+    mode = profile.mode or "unknown"
+    signals, signal_ids = _signals(series, failure_window_points)
+    callers = {}
+    for call in bundle.failing_calls:
+        if call.caller:
+            callers[call.caller] = callers.get(call.caller, 0) + 1
+
+    rank = rank_candidates(
+        mode=mode,
+        callee=profile.callee(),
+        signals=signals,
+        changes=change_dicts,
+        window_end=inputs.window_end,
+        expected_signals=expected_metrics(mode),
+        caller=dominant(callers),
+        discriminator=profile.tally.discriminator(),
+    )
+
+    flag = _MODE_FLAG.get(mode)
+    metric_ids = [
+        i for name in expected_metrics(mode) for n, ids in signal_ids.items() if name in n for i in ids
+    ]
+    if counters and not metric_ids:
+        metric_ids = [s.samples[-1].id for s in series if s.name == REQUEST_COUNTER and s.samples]
+    q = inputs.queries
+    base_evidence = (
+        _refs(EvidenceKind.METRIC, metric_ids, q.get("metric"), f"distinguishing signal for {mode}")
+        + _refs(
+            EvidenceKind.LOG,
+            _mode_logs(inputs.logs, bundle, flag),
+            q.get("log"),
+            f"proxy log of a {mode} failure",
+        )
+        + _refs(
+            EvidenceKind.SPAN,
+            [c.client_span_id for c in bundle.failing_calls],
+            q.get("span"),
+            "failing client span" + (" with no callee SERVER span" if bundle.orphan_client_spans else ""),
+        )
+    )
+
+    candidates: list[Candidate] = []
+    for rc in rank.candidates:
+        own_metrics = [i for name in rc.signals_matched for i in signal_ids.get(name, [])]
+        evidence = (
+            _refs(EvidenceKind.CHANGE, [rc.change_event_id], q.get("change"), f"{rc.source} change")
+            + _refs(EvidenceKind.METRIC, own_metrics, q.get("metric"), "signal tied to this field")
+            + base_evidence
+        )
+        candidates.append(
+            Candidate(
+                object_ref=rc.object_ref,
+                field=rc.field,
+                previous=rc.previous,
+                current=rc.current,
+                change_event_id=rc.change_event_id,
+                source=rc.source,
+                mechanism=rc.mechanism,
+                rank=rc.rank,
+                reason=rc.reason,
+                evidence=evidence,
+            )
+        )
+
+    ruled_out = [
+        RuledOut(
+            description=r.description,
+            reason=r.reason,
+            evidence=_refs(EvidenceKind.CHANGE, [r.change_event_id], q.get("change"), "ruled-out change"),
+        )
+        for r in rank.ruled_out
+    ]
+
+    missing = list(rank.missing_evidence)
+    unknowns = list(bundle.gaps) + list(profile.notes)
+    cause = candidates[0] if rank.verdict == ATTRIBUTED and candidates else None
+    verdict = rank.verdict
+    if cause is not None:
+        kinds = {e.kind for e in cause.evidence}
+        lacking = [
+            k.value for k in (EvidenceKind.METRIC, EvidenceKind.LOG, EvidenceKind.SPAN) if k not in kinds
+        ]
+        if lacking:
+            unknowns.append("no " + ", ".join(lacking) + " record supports the cause directly")
+        if not ruled_out:
+            unknowns.append("no alternative change could be ruled out")
+
+    injection: list[tuple[EvidenceRef, list[str]]] = []
+    for ch in inputs.changes:
+        rep = detect_injection(ch.message)
+        if rep.flagged:
+            injection.append(
+                (
+                    EvidenceRef(
+                        EvidenceKind.CHANGE, ch.id, q.get("change"), "instruction-like text in change message"
+                    ),
+                    rep.patterns,
+                )
+            )
+    for line in inputs.logs:
+        rep = detect_injection(line.message)
+        if rep.flagged:
+            injection.append(
+                (
+                    EvidenceRef(EvidenceKind.LOG, line.id, q.get("log"), "instruction-like text in log line"),
+                    rep.patterns,
+                )
+            )
+
+    intent, intent_reason = _intent(by_change.get(cause.change_event_id) if cause else None)
+    attribution = Attribution(
+        verdict=verdict if verdict in (ATTRIBUTED, DECLINED, NEEDS_CHOICE) else DECLINED,
+        cause=cause,
+        candidates=candidates,
+        ruled_out=ruled_out,
+        failure_mode=None if mode == "unknown" else mode,
+        intent=intent,
+        intent_reason=intent_reason,
+        missing_evidence=missing,
+        unknowns=unknowns,
+        narrative=_narrative(verdict, mode, profile.callee(), cause, rank.question, missing),
+        injection_flags=[ref for ref, _ in injection],
+        sources_searched=list(inputs.sources_searched),
+        produced_by=produced_by,
+    )
+    return AttributionOutcome(attribution, bundle, profile, rank, injection)
