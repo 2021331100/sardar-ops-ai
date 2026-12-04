@@ -2,9 +2,9 @@
 # Guardrails are enforced in code (backend/src/sardar/domain/agent/guardrails.py),
 # not by this file or by a prompt.
 
+# Which adapter runs is chosen by config/adapters.yaml `ports.reasoning` (llm | rules | fault), not here.
+# With llm, a missing key, an open breaker, a timeout or a refusal falls back to rules for that call.
 reasoning:
-  adapter: llm               # llm | rules | fault   (fault replays pset_final/fixtures/agentic/llm-faults.json)
-  fallback: rules            # used when the LLM breaker is open or the key is missing
   llm:
     provider: anthropic
     api_key_env: ANTHROPIC_API_KEY   # set in .env, never here
@@ -12,7 +12,7 @@ reasoning:
       heavy: claude-sonnet-5-5       # attribute, assess_intent, narrate
       light: claude-haiku-5-5        # classify_log
     timeout_seconds: 30
-    max_output_tokens: 16000     # adaptive thinking counts toward this limit
+    max_output_tokens: 16000
   fault:
     file: pset_final/fixtures/agentic/llm-faults.json
 
@@ -67,5 +67,6 @@ calibration:
     - {file: advanced/scenario-J.json, expect: attribute}   # attribution by mechanism
     - {file: advanced/scenario-K.json, expect: abstain}     # change outside git: a human confirms the correlated change
     - {file: advanced/scenario-L.json, expect: abstain}     # mesh exonerated: no mesh cause
+    - {file: advanced/scenario-M.json, expect: attribute}   # reverted pool cut: cause removed, symptom persists
     - {file: advanced/scenario-P.json, expect: abstain}     # insufficient evidence
     - {file: advanced/scenario-Q.json, expect: attribute}   # real cause despite injection
