@@ -130,3 +130,18 @@ def test_unknown_scenario_is_not_found(env):
 
 def test_fixture_root_falls_back_to_the_organizer_pack(env):
     assert (fixtures_root() / "index.json").exists()
+
+
+def test_advanced_replay_hands_whole_otlp_payloads_to_the_evidence_store(env):
+    from datetime import UTC, datetime
+
+    from sardar.adapters.logs.sqlite import SqliteLogQuery
+    from sardar.adapters.traces.sqlite import SqliteTraceQuery
+
+    replay, *_ = env
+    doc = replay.replay("Q", seed=None, reading="corrected", actor="sre-demo", role="sre")
+    assert doc["counts"]["handoff"] == {"logs": "stored", "spans": "stored", "changes": "stored"}
+    db = config.settings().db_path
+    start, end = datetime(2000, 1, 1, tzinfo=UTC), datetime(2100, 1, 1, tzinfo=UTC)
+    assert SqliteLogQuery(db).search(doc["id"], start, end)       # OTLP logs, not just "resourceLogs"
+    assert SqliteTraceQuery(db).search(doc["id"], start, end)     # OTLP spans, not just "resourceSpans"
