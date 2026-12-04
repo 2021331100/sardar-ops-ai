@@ -1,15 +1,23 @@
-# PLACEHOLDER created by Sagor at H0 from pset_final/starter/config/agent.example.yaml. Owner: Omi.
-# CHA-BAGAN OPS AI agent configuration template (Part II, Section 20: R15, R16).
-# Guardrails must be enforced by your code, not by this file or by a prompt.
+# SARDAR OPS AI - agent configuration (owner: Omi). R15, R16.
+# Guardrails are enforced in code (backend/src/sardar/domain/agent/guardrails.py),
+# not by this file or by a prompt.
 
 reasoning:
-  adapter: rules            # rules | llm | fault   (fault replays fixtures/agentic/llm-faults.json)
+  adapter: llm               # llm | rules | fault   (fault replays pset_final/fixtures/agentic/llm-faults.json)
+  fallback: rules            # used when the LLM breaker is open or the key is missing
   llm:
-    provider: ollama        # any free option: a local model, or a provider's free tier
-    model: CHANGE_ME
-    endpoint: http://localhost:11434
+    provider: anthropic
+    api_key_env: ANTHROPIC_API_KEY   # set in .env, never here
+    models:
+      heavy: claude-sonnet-5-5       # attribute, assess_intent, narrate
+      light: claude-haiku-5-5        # classify_log
     timeout_seconds: 30
+    max_output_tokens: 16000     # adaptive thinking counts toward this limit
+  fault:
+    file: pset_final/fixtures/agentic/llm-faults.json
 
+# autonomy, tools and approvals are kept from the H0 template for Ebratul's policy
+# (policy.autonomy_for / policy.allowed_tools). The safety chain, not the agent, enforces them.
 autonomy:                   # L0 observe · L1 suggest · L2 act with approval · L3 act within guardrails
   default: L1
   per_action:
@@ -37,3 +45,12 @@ budgets:                    # per incident unless stated
 approvals:
   timeout_minutes: 10
   on_timeout: escalate      # never auto-approve
+
+input_guardrail:
+  untrusted_sources: [commit_message, pr_text, log_line, span_attribute]
+  flag_on_injection: true    # writes injection_flagged and drops proposals derived from flagged text
+
+attribution:
+  failure_window_points: 60        # minutes of 1-minute counters read for the failure profile
+  require_evidence_kinds: [metric, log, span]
+  min_ruled_out: 1

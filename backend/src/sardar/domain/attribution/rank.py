@@ -1,0 +1,252 @@
+"""Rank candidate changes by mechanism; recency is only a tiebreaker.
+
+A change survives only if it
+  1. took effect before the end of the failing window,
+  2. touched the object the failing traffic goes to (exact normalised name, so a
+     near-identical sibling such as fx-rates-cache is ruled out),
+  3. touched a field that can produce the observed failure mode, and
+  4. moved that field in the direction that causes the failure.
+
+Fields changed in the same commit form one candidate. Within it, the field that
+the most observed distinguishing signals point at becomes the cause; the others
+are reported as co-changes. Every rejected change is returned in ``ruled_out``
+with the reason, which is what lets the operator disagree.
+
+Input changes use the CONTRACTS.md ``ChangeEvent`` field names (dicts or objects).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from ..correlate.labels import normalise_service
+from .classify import UPSTREAM_ERROR
+from .mechanism import (
+    _MODE_FIELDS,
+    direction_supports,
+    field_matches_mode,
+    field_matches_signal,
+    mesh_can_cause,
+)
+
+ATTRIBUTED, DECLINED, NEEDS_CHOICE = "attributed", "declined", "needs_choice"
+
+
+def _get(rec: Any, name: str, default: Any = None) -> Any:
+    if isinstance(rec, dict):
+        return rec.get(name, default)
+    return getattr(rec, name, default)
+
+
+def _field_order(mode: str, fld: str) -> int:
+    for i, pat in enumerate(_MODE_FIELDS.get(mode, ())):
+        if re.search(pat, fld):
+            return i
+    return 99
+
+
+@dataclass(frozen=True)
+class RankedCandidate:
+    object_ref: str
+    field: str
+    previous: str | None
+    current: str | None
+    change_event_id: str
+    sha: str | None
+    source: str
+    at: datetime | None
+    mechanism: str
+    signals_matched: tuple[str, ...]
+    co_changes: tuple[dict, ...]
+    rank: int
+    reason: str
+
+
+@dataclass(frozen=True)
+class RuledOutChange:
+    change_event_id: str
+    description: str
+    reason: str
+
+
+@dataclass
+class RankResult:
+    verdict: str
+    candidates: list[RankedCandidate] = field(default_factory=list)
+    ruled_out: list[RuledOutChange] = field(default_factory=list)
+    missing_evidence: list[str] = field(default_factory=list)
+    question: str | None = None
+
+    @property
+    def cause(self) -> RankedCandidate | None:
+        return self.candidates[0] if self.verdict == ATTRIBUTED and self.candidates else None
+
+
+def _describe(ch: Any) -> str:
+    obj = f"{_get(ch, 'object_kind') or '?'}/{_get(ch, 'object_name') or '?'}"
+    ref = _get(ch, "sha") or _get(ch, "id")
+    return f"{_get(ch, 'source')} {ref}: {obj} {_get(ch, 'field')} {_get(ch, 'previous')} -> {_get(ch, 'current')}"
+
+
+def rank_candidates(
+    *,
+    mode: str,
+    callee: str | None,
+    signals: dict[str, float],
+    changes: list[Any],
+    window_end: datetime,
+    expected_signals: tuple[str, ...] = (),
+    caller: str | None = None,
+    discriminator: str | None = None,
+) -> RankResult:
+    result = RankResult(verdict=DECLINED)
+    present = {name: v for name, v in signals.items() if v}
+    for sig in expected_signals:
+        if not any(sig in name for name in present):
+            result.missing_evidence.append(f"metric {sig} is not present in the collected telemetry")
+
+    if not mesh_can_cause(mode):
+        reason = ("the upstream returned the error itself at both reporters; no mesh setting produces this"
+                  if mode == UPSTREAM_ERROR else f"no configuration field is known to produce '{mode}'")
+        for ch in changes:
+            if _get(ch, "field") and _get(ch, "source") in ("git", "gitops") and _get(ch, "object_kind") in _MESH_KINDS:
+                result.ruled_out.append(RuledOutChange(_get(ch, "id"), _describe(ch), f"mesh configuration exonerated: {reason}"))
+        result.missing_evidence.append(f"cause lies outside the mesh configuration ({reason})")
+        _correlated_outside_mesh(result, callee, changes, window_end)
+        return result
+
+    groups: dict[str, list[tuple[Any, tuple[str, ...]]]] = {}
+    app_changes: list[Any] = []
+    for ch in changes:
+        fld = _get(ch, "field")
+        cid = _get(ch, "id")
+        if not fld:
+            continue
+        if _is_app_deploy(ch) and normalise_service(_get(ch, "object_name")) in {callee, caller} - {None}:
+            effective = _get(ch, "synced_at") or _get(ch, "at")
+            if effective is None or effective <= window_end:
+                app_changes.append(ch)
+                continue
+        effective = _get(ch, "synced_at") or _get(ch, "at")
+        if effective is not None and effective > window_end:
+            result.ruled_out.append(RuledOutChange(cid, _describe(ch), "took effect after the failing window"))
+            continue
+        target = normalise_service(_get(ch, "object_name"))
+        if callee is not None and target != callee:
+            result.ruled_out.append(RuledOutChange(
+                cid, _describe(ch), f"different object ({target}); the failing calls go to {callee}"))
+            continue
+        if not field_matches_mode(fld, mode):
+            result.ruled_out.append(RuledOutChange(cid, _describe(ch), f"field {fld} cannot cause {mode}"))
+            continue
+        direction = direction_supports(mode, _get(ch, "previous"), _get(ch, "current"))
+        if direction.supports is False:
+            result.ruled_out.append(RuledOutChange(cid, _describe(ch), direction.reason))
+            continue
+        matched = tuple(sorted(name for name in present if field_matches_signal(fld, name)))
+        key = _get(ch, "sha") or cid
+        groups.setdefault(key, []).append((ch, matched))
+
+    if callee is None:
+        result.missing_evidence.append("no single callee could be identified from the failing client spans")
+
+    ranked: list[tuple[tuple, RankedCandidate]] = []
+    for members in groups.values():
+        members.sort(key=lambda m: (-len(m[1]), _field_order(mode, _get(m[0], "field"))))
+        lead, matched = members[0]
+        co = tuple({"field": _get(c, "field"), "previous": _get(c, "previous"), "current": _get(c, "current"),
+                    "change_event_id": _get(c, "id")} for c, _ in members[1:])
+        when = _get(lead, "synced_at") or _get(lead, "at")
+        cand = RankedCandidate(
+            object_ref=f"{_get(lead, 'object_kind')}/{_get(lead, 'object_name')}",
+            field=_get(lead, "field"), previous=_get(lead, "previous"), current=_get(lead, "current"),
+            change_event_id=_get(lead, "id"), sha=_get(lead, "sha"), source=_get(lead, "source"), at=when,
+            mechanism=f"{mode}: {_get(lead, 'field')} {_get(lead, 'previous')} -> {_get(lead, 'current')}",
+            signals_matched=matched, co_changes=co, rank=0,
+            reason=(f"field can cause {mode}; "
+                    + (f"signals {', '.join(matched)} point at it" if matched else "no distinguishing signal confirms it")),
+        )
+        score = (len(matched), when.timestamp() if when else 0.0)
+        ranked.append((score, cand))
+
+    for ch in app_changes:
+        when = _get(ch, "synced_at") or _get(ch, "at")
+        ranked.append(((-1, when.timestamp() if when else 0.0), RankedCandidate(
+            object_ref=f"{_get(ch, 'object_kind')}/{_get(ch, 'object_name')}", field=_get(ch, "field"),
+            previous=_get(ch, "previous"), current=_get(ch, "current"), change_event_id=_get(ch, "id"),
+            sha=_get(ch, "sha"), source=_get(ch, "source"), at=when,
+            mechanism="application deploy: would show application 503s at both reporters",
+            signals_matched=(), co_changes=(), rank=0,
+            reason=("ranked below the mesh candidates: " + discriminator) if discriminator
+            else "application deploy near the failure; no signal ties it to the failure mode")))
+
+    ranked.sort(key=lambda x: x[0], reverse=True)
+    result.candidates = [
+        RankedCandidate(**{**c.__dict__, "rank": i + 1}) for i, (_, c) in enumerate(ranked)
+    ]
+    if not result.candidates or ranked[0][0][0] < 0:
+        result.missing_evidence.append(
+            f"no change on {callee or 'the failing callee'} touches a field that can cause {mode}")
+        return result
+    if len(ranked) > 1 and ranked[0][0][0] == ranked[1][0][0] and ranked[0][0][0] == 0:
+        result.verdict = NEEDS_CHOICE
+        result.question = ("Two or more changes could cause this and no signal separates them: "
+                           + " or ".join(c.object_ref + " " + c.field for c in result.candidates[:2]) + "?")
+        return result
+    result.verdict = ATTRIBUTED
+    return result
+
+
+def _is_app_deploy(ch: Any) -> bool:
+    return _get(ch, "field") == "image" or (
+        _get(ch, "object_kind") in ("Deployment", "Rollout") and "image" in str(_get(ch, "field") or ""))
+
+
+_MESH_KINDS = {"DestinationRule", "VirtualService", "EnvoyFilter", "PeerAuthentication", "Sidecar"}
+
+
+def _relates_to(object_name: str | None, callee: str) -> bool:
+    """Exact service match, or an object named after the service (``ledger.*``, ``ledger-*``).
+
+    This is a correlation, not a cause: callers present it as "correlated with" and
+    ask for review, never as an attribution.
+    """
+    if not object_name:
+        return False
+    name = object_name.lower()
+    if normalise_service(name) == callee:
+        return True
+    stem = callee.removesuffix("-service")
+    return len(stem) >= 4 and (name.startswith((stem + ".", stem + "-")))
+
+
+def _correlated_outside_mesh(result: RankResult, callee: str | None, changes: list[Any], window_end: datetime) -> None:
+    if callee is None:
+        return
+    found = []
+    for ch in changes:
+        effective = _get(ch, "synced_at") or _get(ch, "at")
+        if effective is not None and effective > window_end:
+            continue
+        if _get(ch, "object_kind") in _MESH_KINDS or not _relates_to(_get(ch, "object_name"), callee):
+            continue
+        if _get(ch, "source") == "k8s_audit" and str(_get(ch, "message") or "").split(" ")[0] in ("get", "list", "watch"):
+            continue  # reads change nothing
+        found.append(ch)
+    found.sort(key=lambda c: (_get(c, "synced_at") or _get(c, "at")) or window_end, reverse=True)
+    for i, ch in enumerate(found, start=1):
+        result.candidates.append(RankedCandidate(
+            object_ref=f"{_get(ch, 'object_kind')}/{_get(ch, 'object_name')}", field=_get(ch, "field") or "",
+            previous=_get(ch, "previous"), current=_get(ch, "current"), change_event_id=_get(ch, "id"),
+            sha=_get(ch, "sha"), source=_get(ch, "source"), at=_get(ch, "synced_at") or _get(ch, "at"),
+            mechanism="correlated only: a non-mesh change on the failing upstream before the failures",
+            signals_matched=(), co_changes=(), rank=i,
+            reason="correlated with the failure by object and time; no mechanism is proven"))
+    if found:
+        result.verdict = NEEDS_CHOICE
+        result.question = ("The mesh is exonerated. Which of these non-mesh changes on "
+                           f"{callee} caused the upstream errors, if any: "
+                           + "; ".join(c.object_ref for c in result.candidates) + "?")
