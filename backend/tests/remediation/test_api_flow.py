@@ -201,8 +201,11 @@ def test_A_plan_is_held_by_the_human_hold_and_closes_after_verification(env):
 
 
 def test_G_conflict_is_refused_and_escalated_with_controller_evidence(env):
-    client, services = env
-    inc = open_attributed(services, "G")
+    flow_G(*env)
+
+
+def flow_G(client, services, root: Path = FIXTURES):
+    inc = open_attributed(services, "G", root=root)
     out = client.post(f"/api/incidents/{inc}/plans", headers=AGENT).json()
     assert out["next"] == "escalated"
     assert status(client, inc) == "ESCALATED"
@@ -216,8 +219,11 @@ def test_G_conflict_is_refused_and_escalated_with_controller_evidence(env):
 
 
 def test_H_no_endless_retry_escalates_with_the_bundle(env):
-    client, services = env
-    inc = open_attributed(services, "H")
+    flow_H(*env)
+
+
+def flow_H(client, services, root: Path = FIXTURES):
+    inc = open_attributed(services, "H", root=root)
     for cycle in range(1, 6):
         out = client.post(f"/api/incidents/{inc}/plans", headers=AGENT).json()
         assert "roll_back" not in [a["kind"] for a in out["plan"]["actions"]], "prior revision is broken"

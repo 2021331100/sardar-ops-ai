@@ -20,21 +20,20 @@ from sardar.domain.events import EventType as E
 from sardar.domain.remediation.ports import RunInfo
 from sardar.domain.types import Anomaly, Status
 
-ADVANCED = FIXTURES / "advanced"
 
-
-def _scenario_file(scenario: str) -> Path:
-    index = json.loads((ADVANCED / "index.json").read_text())
+def _scenario_file(scenario: str, root: Path = FIXTURES) -> Path:
+    advanced = Path(root) / "advanced"
+    index = json.loads((advanced / "index.json").read_text())
     entries = index if isinstance(index, list) else index.get("scenarios", index.get("files", []))
     for entry in entries:
         if isinstance(entry, dict) and entry.get("id") == scenario:
-            return ADVANCED / entry.get("file", f"scenario-{scenario}.json")
-    return ADVANCED / f"scenario-{scenario}.json"
+            return advanced / entry.get("file", f"scenario-{scenario}.json")
+    return advanced / f"scenario-{scenario}.json"
 
 
-def open_storm(services, scenario: str = "M", run_id: str = "RUN-0201") -> tuple[str, dict]:
+def open_storm(services, scenario: str = "M", run_id: str = "RUN-0201", root: Path = FIXTURES) -> tuple[str, dict]:
     """Stand-in for Omi's attribution: the latest Git change to a field that a later Git change put back."""
-    data = json.loads(_scenario_file(scenario).read_text())
+    data = json.loads(_scenario_file(scenario, root).read_text())
     start = datetime.fromisoformat(data["window"]["start"])
     end = datetime.fromisoformat(data["window"]["end"])
     info = RunInfo(run_id, scenario, "corrected", start, end, end)
@@ -62,8 +61,11 @@ def open_storm(services, scenario: str = "M", run_id: str = "RUN-0201") -> tuple
 
 
 def test_M_cause_removed_symptom_persists_gives_a_held_load_shed_not_the_same_revert(env):
-    client, services = env
-    inc, ctx = open_storm(services)
+    flow_M(*env)
+
+
+def flow_M(client, services, root: Path = FIXTURES):
+    inc, ctx = open_storm(services, root=root)
     cause, revert = ctx["cause"], ctx["revert"]
 
     out = client.post(f"/api/incidents/{inc}/plans", headers=AGENT).json()
