@@ -117,6 +117,33 @@ def test_prometheus_outage_fails_over_to_the_store(env, prom):
     assert source.served_by.startswith("fixture (failover: degraded: collector unavailable")
 
 
+def test_a_failover_stays_visible_after_a_later_read_succeeds(env, prom):
+    """The SLO report reads samples then counters; a failover in the first must not be
+    hidden by the second answering from Prometheus."""
+    replay, observe, _ = env
+    run_id = replay.replay("I", seed=None, reading="corrected", actor="sre-demo", role="sre")["id"]
+    source = SelectedObserveSource(observe, choice="prometheus")
+    prom.down = True
+    source.all_samples(run_id)
+    prom.down = False
+    source._prom().breaker.record_success()            # Prometheus is back: breaker closes
+    source.counters(run_id)
+    assert source.answered_by().startswith("fixture (failover:")
+
+
+def test_each_slo_request_gets_its_own_source():
+    from sardar.app.routers import slo
+    assert slo.metrics_source() is not slo.metrics_source()
+
+
+def test_an_unreachable_prometheus_is_given_a_short_timeout():
+    adapter = PrometheusMetrics("http://prom:9090", None,
+                                breaker=CircuitBreaker("metrics.prometheus.timeout", failure_threshold=3,
+                                                       reset_seconds=30))
+    t = adapter._client.timeout
+    assert t.connect <= 0.5 and t.read <= 2.0     # three failures before the breaker opens: < 7 s
+
+
 # ---------------------------------------------------------------- 2. verify on a missing live value
 
 def test_missing_live_value_is_a_gap_not_a_recovery():
