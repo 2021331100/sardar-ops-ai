@@ -39,6 +39,15 @@ def pytest_configure(config):
 
 
 @pytest.fixture(scope="session")
+def seed7_root(tmp_path_factory):
+    """The whole fixture set regenerated with another seed, as judges may do."""
+    if not MAKE_FIXTURES.exists():
+        pytest.skip("organizer tools not present")
+    from sardar.adapters.ingest.fixture_loader import generate_fixtures
+    return generate_fixtures(MAKE_FIXTURES, 7, tmp_path_factory.mktemp("seed7"))
+
+
+@pytest.fixture(scope="session")
 def slo_raw() -> dict:
     return yaml.safe_load((REPO / "config" / "slo.yaml").read_text(encoding="utf-8"))
 

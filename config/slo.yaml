@@ -37,6 +37,49 @@ impact:                       # R3 blast radius and severity inputs
   retry_counters: { total: envoy_cluster_upstream_rq_total, retry: envoy_cluster_upstream_rq_retry }
   pods: { ready: kube_pod_status_ready, restarts: kube_pod_container_status_restarts_total }
 
+long_window:                  # R8: 72 h of 1-minute counters (Part II fixtures, Prometheus)
+  slis:
+    - id: availability
+      description: user-visible availability of payments-api at the destination reporter
+      kind: ratio
+      metric: istio_requests_total
+      match: { reporter: destination, destination_service: payments-api }
+      without: [pod, route]               # those series are breakdowns of the aggregate
+      bad: { response_code_re: "5.." }
+      objective: 0.999
+      budgeting_method: occurrences
+      min_requests: 100
+    - id: latency-300ms
+      description: share of payments-api requests served within 300 ms
+      kind: latency
+      metric: istio_request_duration_milliseconds_bucket
+      match: { reporter: destination, destination_service: payments-api }
+      threshold_le: "300"
+      objective: 0.99
+      budgeting_method: timeslices        # a minute is good when >= 90% of its requests are fast
+      timeslice_good_ratio: 0.90
+      min_requests: 100
+    - id: merchant
+      description: per-merchant payment success
+      kind: ratio
+      metric: payments_requests_total
+      group_by: merchant
+      bad: { outcome: error }
+      objective: 0.999
+      budgeting_method: occurrences
+      min_requests: 10
+    - id: route
+      description: per-route availability (low-traffic routes are guarded)
+      kind: ratio
+      metric: istio_requests_total
+      match: { reporter: destination, destination_service: payments-api, route_re: ".+" }
+      without: [pod]
+      group_by: route
+      bad: { response_code_re: "5.." }
+      objective: 0.999
+      budgeting_method: occurrences
+      min_requests: 100
+
 burn_rate_ladder:             # long AND short window must both burn
   - { tier: 1, long: 1h,  short: 5m,  factor: 14.4, action: page }
   - { tier: 2, long: 6h,  short: 30m, factor: 6,    action: page }
