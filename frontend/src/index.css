@@ -1,8 +1,9 @@
-/* Owner: Sagor (scaffold). Tokens and component styles come from src/ui (Ebratul). */
+/* Owner: Sagor (scaffold). Fonts, tokens and element defaults come from the design system (src/ui, Ebratul). */
+@import "./ui/styles.css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 html, body, #root { height: 100%; }
-body { @apply bg-bg text-text font-sans text-sm antialiased; }
+body { @apply bg-bg text-text font-sans text-base antialiased; }
 .num { font-variant-numeric: tabular-nums; }
