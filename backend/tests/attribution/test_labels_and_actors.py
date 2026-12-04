@@ -1,4 +1,5 @@
 import pytest
+
 from sardar.domain.attribution.actors import actor_type
 from sardar.domain.correlate.labels import (
     cluster_subset,

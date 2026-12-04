@@ -1,6 +1,7 @@
 import json
 
 import pytest
+
 from sardar.domain.attribution import classify as c
 from sardar.domain.attribution.mechanism import (
     direction_supports,

@@ -5,6 +5,7 @@ own structure, never from hard-coded record ids.
 """
 
 import pytest
+
 from sardar.adapters.changes.acl import normalise_changes, searched_sources
 from sardar.adapters.logs.acl import normalise_logs
 from sardar.adapters.traces.acl import normalise_spans
