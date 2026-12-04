@@ -50,3 +50,16 @@ def test_events_table_is_append_only(tmp_path):
         conn.execute("UPDATE events SET type='x'")
     with pytest.raises(sqlite3.DatabaseError):
         conn.execute("DELETE FROM events")
+
+
+def test_platform_status_reports_worker_and_queue(client):
+    migrate(config.settings().db_path)
+    from sardar.app import deps
+
+    body = client.get("/api/platform/status").json()
+    assert body["worker"]["alive"] is False and "no heartbeat" in body["worker"]["reason"]
+    s = deps.store()
+    s.enqueue("run_pipeline", {"run_id": "RUN-0001"})
+    s.beat("worker", "w-1", {"topics": ["run_pipeline"]})
+    body = client.get("/api/platform/status").json()
+    assert body["worker"]["alive"] is True and body["queue"]["depth"] == 1
