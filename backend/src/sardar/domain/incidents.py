@@ -193,25 +193,32 @@ class IncidentCommandService:
 
         Same signature after the previous incident was RESOLVED -> a new incident with recurrence_of set.
         A concurrent open of the same signature loses on the store's unique index and retries as a join.
+
+        Alert storm (scenario O): when `anomaly.detail["group_key"]` is set (the common upstream that the
+        observer or correlator found, e.g. "upstream:fx-rates-cache"), an anomaly of the same run with the same
+        group_key joins that run's open incident as a related observation instead of opening its own.
         """
+        group_key = anomaly.detail.get("group_key") if isinstance(anomaly.detail, dict) else None
         for _ in range(3):
             matches = self.views.incidents_by_signature(anomaly.signature)
             live = next((i for i in matches if i.status is not Status.RESOLVED), None)
+            related = False
+            if live is None and group_key and hasattr(self.views, "incidents_by_group"):
+                grouped = self.views.incidents_by_group(anomaly.run_id, str(group_key))
+                live = next((i for i in grouped if i.status is not Status.RESOLVED), None)
+                related = live is not None
             if live is not None:
-                self.record(
-                    live.id,
-                    E.OBSERVATION_ADDED,
-                    actor,
-                    role,
-                    {
-                        "signature": anomaly.signature,
-                        "service": anomaly.service,
-                        "kind": anomaly.kind,
-                        "run_id": anomaly.run_id,
-                        "detected_at": anomaly.detected_at,
-                        "detail": anomaly.detail,
-                    },
-                )
+                payload = {
+                    "signature": anomaly.signature,
+                    "service": anomaly.service,
+                    "kind": anomaly.kind,
+                    "run_id": anomaly.run_id,
+                    "detected_at": anomaly.detected_at,
+                    "detail": anomaly.detail,
+                }
+                if related:
+                    payload |= {"related": True, "group_key": group_key}
+                self.record(live.id, E.OBSERVATION_ADDED, actor, role, payload)
                 return self.get(live.id)
             previous = matches[0].id if matches else None
             incident_id = self.ids.next_id("incident")
@@ -228,6 +235,8 @@ class IncidentCommandService:
                 "recurrence_of": previous,
                 "detail": anomaly.detail,
             }
+            if group_key:
+                payload["group_key"] = str(group_key)
             event = self._event(incident_id, E.INCIDENT_DETECTED, actor, role, payload)
             try:
                 self.store.append([event], expected_version=0)

@@ -263,6 +263,7 @@ class IncidentViews(Protocol):   # Sagor (CQRS read side, incidents_view project
     def get_incident(self, incident_id: str) -> Incident | None: ...
     def list_incidents(self, *, severity=None, status=None, service=None) -> list[Incident]: ...
     def incidents_by_signature(self, signature: str) -> list[Incident]: ...   # newest first
+    def incidents_by_group(self, run_id: str, group_key: str) -> list[Incident]: ...  # alert storm (O), newest first
     def history(self, entity_id: str) -> list["DomainEvent"]: ...          # entity_id OR correlation_id
 class IncidentCommand(Protocol): # Sagor (driving port; API ও worker এটা দিয়েই state বদলায়)
     def open(self, anomaly: Anomaly, actor: str) -> Incident: ...
@@ -304,6 +305,14 @@ class RunCatalog(Protocol):      # Milon implement করবে (scenario_runs);
 - `/ready`: 503 শুধু store পড়া না গেলে বা migration বাকি থাকলে (nginx তখন instance বাদ দেয়)। Worker বন্ধ, breaker খোলা, store read-only → 200, কিন্তু `degraded: ["worker" | "store_read_only" | <breaker name>]`, `read_only: bool`।
 - Drill: `make kill-worker`, `make kill-8001`, `make chaos-db-lock`, `make test-chaos`। Test-এর জন্য বাড়তি job module: `adapters.yaml` → `worker.job_modules: [...]`।
 
+### নিজের observability (R13, §14B) — সবার জন্য
+- **Span:** `from sardar.app.telemetry import span` → `with span("tool.query_metrics", incident_id=..., run_id=...):`। নাম: `stage.<name>` (runner দেয়), `job.<topic>` (worker দেয়), `tool.<name>`, `llm.<call>` (Omi: প্রতিটা LLM call, model ও token attribute সহ), `saga.<step>` (Ebratul)। সব process-এর span `platform_spans` টেবিলে যায়, `/platform`-এ দেখা যায়; `OTEL_EXPORTER_OTLP_ENDPOINT` থাকলে collector-এও।
+- **Log:** `from sardar.app.telemetry import log` → `log.info(...)`। JSON line, trace_id/span_id সহ। `print` নয়।
+- **Alert ৩ (controller revert):** self-heal controller platform action revert করলে Ebratul `action_failed` বা `saga_compensated` record করবে payload-এ `reason: "controller_revert"`, `action_id`, `controller` দিয়ে। এটুকুই alert-এর জন্য যথেষ্ট।
+- **Alert ১ (page burn):** Milon-এর `indicator_computed` (SliReport.page) থেকে নিজে থেকে আসে; আলাদা কিছু লাগবে না।
+- **Alert storm (scenario O):** Observe/Correlate যখন বোঝে কয়েকটা anomaly-র একই upstream কারণ, `Anomaly.detail["group_key"]` বসাবে (যেমন `"upstream:fx-rates-cache"`; record ID বা scenario letter নয়, telemetry থেকে পাওয়া upstream নাম)। একই run + একই `group_key` → `open()` একটাই incident রাখে, বাকিগুলো `observation_added` (`related: true`)। `group_key` না থাকলে signature দিয়ে আগের মতো dedup।
+- Config: `adapters.yaml` → `platform.alerts.*`, `platform.own_slo.*`। Latency মাপা: `make measure-latency` (route, percentile, concurrency, duration, method সহ JSON)।
+
 Stage class-এর জায়গা: `domain/slo/stage.py: CollectStage, ObserveStage` (Milon) · `domain/correlate/stage.py: CorrelateStage`, `domain/attribution/stage.py: AttributeStage`, `domain/learn/stage.py: LearnStage` (Omi) · `domain/remediation/stage.py: DecideStage, RemediateStage`, `domain/verify/stage.py: VerifyStage` (Ebratul)। DecideStage নিজের ভেতরে Milon-এর `assess_impact` ডাকে।
 
 ---
@@ -338,7 +347,7 @@ class DomainEvent: id: str; seq: int | None; entity_id: str; entity_type: str   
 | `status_changed` | Sagor (lifecycle, transition-এর সময় স্বয়ংক্রিয়) | from, to, reason |
 | `autonomy_changed` / `kill_switch_toggled` | Ebratul | from, to, actor |
 | `scenario_replayed` | Milon | run_id, scenario, seed, reading |
-| `alert_fired` / `alert_cleared` | Sagor | alert name, condition, value |
+| `alert_fired` / `alert_cleared` | Sagor | `entity_id = alert:<name>`, `entity_type = alert`; payload: alert, condition, window, recovery, value, evidence |
 | `learning_applied` | Omi | correction id, decision changed |
 
 **Payload ও linking নিয়ম:** domain dataclass পাঠালে `domain/codec.py`-এর `to_jsonable()` দিয়ে dict বানাও। `indicator_computed`-এ SliReport পুরো payload বা `payload["sli"]`, `recovery_verified`-এ Verification পুরো payload বা `payload["verification"]`, `plan_proposed`-এ `payload["id"]` = plan id। Plan বা action-এর event-এ `correlation_id = incident id` দেবে, তাহলে `GET /history/{incident_id}`-এ সেগুলোও আসবে। Incident event লেখো `IncidentCommand.record()` দিয়ে (`incident_detected`, `status_changed`, `incident_reopened` এভাবে লেখা যায় না)।
@@ -397,7 +406,7 @@ Role header: `X-Role: sre | platform | service_owner | manager | agent`, `X-Acto
 |---|---|---|
 | `events(seq PK autoincrement, id, entity_id, entity_type, type, actor, role, ts, payload_json, correlation_id)` | Sagor | append-only |
 | `outbox(id, event_id, topic, payload_json, created_at, dispatched_at, attempts)` | Sagor | |
-| `incidents_view`, `counters`, `heartbeats`, `alerts` | Sagor | projection / platform |
+| `incidents_view`, `counters`, `heartbeats`, `alerts`, `api_requests`, `platform_spans` | Sagor | projection / platform (heartbeat component: `worker`, `api:<instance>`) |
 | `scenario_runs`, `request_observations`, `metric_samples`, `counters_72h` | Milon | `run_id` index |
 | `slo_config_versions` | Milon | |
 | `log_lines`, `spans`, `change_events`, `trajectories`, `corrections`, `calibration_runs` | Omi | |
@@ -411,7 +420,7 @@ Role header: `X-Role: sre | platform | service_owner | manager | agent`, `X-Acto
 
 | Method · Path | মালিক |
 |---|---|
-| `GET /health`, `GET /ready`, `GET /platform/status`, `GET /platform/alerts` | Sagor |
+| `GET /health`, `GET /ready`, `GET /platform/status`, `GET /platform/alerts`, `GET /platform/spans?limit&prefix` | Sagor |
 | `GET /incidents?severity&status&service`, `GET /incidents/{id}`, `PATCH /incidents/{id}`, `POST /incidents/{id}/reopen`, `GET /history/{entity_id}` | Sagor |
 | `GET /services`, `GET /slo`, `PUT /slo/config`, `GET /slo/{service}/report?run_id`, `GET /observations?run_id&kind&start&end` | Milon |
 | `GET /scenarios`, `POST /scenarios/{id}/replay {seed?, reading?}`, `GET /runs/{run_id}`, `GET /budgets` | Milon |

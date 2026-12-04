@@ -6,6 +6,8 @@
 - Domain errors (unknown run, invalid transition ...) are permanent: the job is dead-lettered at once.
   VersionConflict and unexpected errors are retried up to worker.max_attempts.
 - Writes a heartbeat every worker.heartbeat_seconds (dead-man's switch, /ready) and runs periodic hooks.
+- Evaluates the three platform alerts every platform.alert_eval_seconds (the API instances do too, so the
+  dead-man's switch still fires when this process is gone). Logs are JSON lines with trace ids (R13).
 - The API never runs remediation inline; it only enqueues.
 
 Run: make worker   (python -m sardar.app.worker)
@@ -17,10 +19,10 @@ import os
 import signal
 import socket
 import time
-import traceback
 from collections.abc import Callable
 
 from sardar.adapters.store.migrate import migrate
+from sardar.app import telemetry
 from sardar.app.config import settings
 from sardar.app.deps import Services, build_pipeline, extra_job_handlers, services, worker_settings
 from sardar.domain.errors import DomainError, NotFound, ValidationFailed, VersionConflict
@@ -83,11 +85,12 @@ class Worker:
             result = self.svc.store.fail_job(job["id"], self.owner, f"{exc.code}: {exc.message} ({exc.detail})",
                                              max_attempts=0)
         except Exception as exc:
-            print(f"job {job['id']} failed: {exc}\n{traceback.format_exc()}", flush=True)
+            telemetry.log.exception("job %s failed: %s", job["id"], exc)
             result = self.svc.store.fail_job(job["id"], self.owner, f"{type(exc).__name__}: {exc}",
                                              self.max_attempts)
         else:
             result = "applied" if self.svc.store.complete_job(job["id"], self.owner) else "lost"
+        telemetry.record_job(job["topic"], result)
         return {"job": job["id"], "topic": job["topic"], "result": result}
 
     def tick_periodic(self) -> None:
@@ -96,7 +99,7 @@ class Worker:
             try:
                 fn(self.svc)
             except Exception as exc:  # a broken hook must not stop the worker
-                print(f"periodic {getattr(fn, '__name__', fn)} failed: {exc}", flush=True)
+                telemetry.log.warning("periodic %s failed: %s", getattr(fn, "__name__", fn), exc)
 
 
 _running = True
@@ -120,24 +123,42 @@ def build_worker(owner: str | None = None) -> Worker:
     )
 
 
+def evaluate_platform_alerts(svc: Services) -> None:
+    from sardar.app.platform_ops import evaluate_alerts
+
+    for c in evaluate_alerts(svc.store, actor="platform@worker"):
+        telemetry.log.info("alert %s %s", c["alert"], c["change"])
+
+
 def main() -> None:
     migrate(settings().db_path)
     cfg = worker_settings()
     worker = build_worker()
+    telemetry.setup(worker.owner)
+    from sardar.app.platform_ops import platform_settings
+
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
-    print(f"worker started: {worker.owner} topics={sorted(worker.handlers)} db={settings().db_path}", flush=True)
-    last_beat = 0.0
+    telemetry.log.info("worker started: %s topics=%s db=%s", worker.owner, sorted(worker.handlers),
+                       settings().db_path)
+    last_beat = last_eval = 0.0
     while _running:
         if time.monotonic() - last_beat >= cfg["heartbeat_seconds"]:
             worker.tick_periodic()
             last_beat = time.monotonic()
+        if time.monotonic() - last_eval >= platform_settings()["alert_eval_seconds"]:
+            try:
+                evaluate_platform_alerts(worker.svc)
+            except Exception as exc:  # alerts must not stop job processing
+                telemetry.log.warning("alert evaluation failed: %s", exc)
+            last_eval = time.monotonic()
         done = worker.process_once()
         if done:
-            print(f"{done['job']} {done['topic']} -> {done['result']}", flush=True)
+            telemetry.log.info("%s %s -> %s", done["job"], done["topic"], done["result"])
         else:
             time.sleep(cfg["poll_seconds"])
-    print("worker stopped", flush=True)
+    telemetry.flush()
+    telemetry.log.info("worker stopped")
 
 
 if __name__ == "__main__":
