@@ -2,11 +2,10 @@
 from __future__ import annotations
 
 import copy
-import subprocess
-import sys
 
 import pytest
-from conftest import FIXTURES, REPO, load_run
+from conftest import FIXTURES, MAKE_FIXTURES, load_run
+from sardar.adapters.ingest.fixture_loader import generate_fixtures
 from sardar.domain.slo.config import parse_slo_config
 from sardar.domain.slo.evaluate import evaluate_requests
 
@@ -28,7 +27,8 @@ EXPECTED = {
 
 
 def _evaluate(run, config):
-    return evaluate_requests(run.observations, SERVICE, config, run.start, run.end, run.rps)
+    return evaluate_requests(run.observations, SERVICE, config, run.start, run.end, run.rps,
+                             metric_samples=run.metrics)
 
 
 def _check(ev, excluded, errors, total, burn):
@@ -37,6 +37,8 @@ def _check(ev, excluded, errors, total, burn):
     assert (ev.indicator.bad, ev.indicator.total) == (errors, total)
     # The statement quotes burns rounded to one or two significant figures.
     assert ev.single_window_burn == pytest.approx(burn, rel=0.05)
+    # R1 / Appendix A.3: the metric path is an independent route to the same answer.
+    assert ev.paths_agree is True, ev.warnings
 
 
 @pytest.mark.parametrize("scenario,reading", sorted(EXPECTED))
@@ -102,11 +104,9 @@ def test_budget_charged_on_user_visible_only(slo_config):
 
 @pytest.mark.slow
 def test_numbers_hold_for_another_seed(tmp_path, slo_config):
-    tool = REPO / "pset_final" / "tools" / "make_fixtures.py"
-    if not tool.exists():
+    if not MAKE_FIXTURES.exists():
         pytest.skip("organizer tools not present")
-    subprocess.run([sys.executable, "-I", str(tool), "--seed", "7", "--out", str(tmp_path)],
-                   check=True, capture_output=True, cwd=tmp_path)
+    generate_fixtures(MAKE_FIXTURES, 7, tmp_path)
     for (scenario, reading), expected in EXPECTED.items():
         ev = _evaluate(load_run(scenario, reading, root=tmp_path), slo_config)
         _check(ev, *expected)

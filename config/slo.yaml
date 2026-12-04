@@ -21,6 +21,16 @@ exclusions:                   # each rule reports what it removed and the indica
     enabled: true
     match: { attempt_number_gt: 1 }
 
+metric_path:                  # second, independent route to the same indicator (Appendix A.3)
+  requests: http_requests_total
+  errors: http_requests_errors_total
+  service_label: service
+  scope: { source: gateway-edge }
+  exclusions:                 # rule id -> labels that mark the excluded traffic in the series
+    canary-route: { rollout: canary }
+    mesh-local-rate-limit: { status: "429" }
+    retried-attempt: null     # edge counters count user requests, not retry attempts
+
 burn_rate_ladder:             # long AND short window must both burn
   - { tier: 1, long: 1h,  short: 5m,  factor: 14.4, action: page }
   - { tier: 2, long: 6h,  short: 30m, factor: 6,    action: page }

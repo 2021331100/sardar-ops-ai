@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import json
 import os
 import sys
-from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,25 +14,24 @@ SRC = REPO / "backend" / "src"
 if str(SRC) not in sys.path:  # until Sagor's pyproject sets pythonpath
     sys.path.insert(0, str(SRC))
 
+from sardar.adapters.ingest.fixture_loader import FixtureLoader
 from sardar.domain.slo.config import parse_slo_config
 
 FIXTURES = Path(os.environ.get("SARDAR_FIXTURES_DIR", REPO / "pset_final" / "fixtures"))
+MAKE_FIXTURES = REPO / "pset_final" / "tools" / "make_fixtures.py"
 
 
+@lru_cache(maxsize=64)
 def load_run(scenario: str, reading: str = "corrected", root: Path = FIXTURES) -> SimpleNamespace:
-    folder = root / "corrected" if reading == "corrected" else root
-    data = json.loads((folder / f"scenario-{scenario}.compact.json").read_text(encoding="utf-8"))
-    start = datetime.fromisoformat(data["window"]["start"])
-    end = datetime.fromisoformat(data["window"]["end"])
-    cols = data["request_observations"]["columns"]
-    obs = []
-    for n, row in enumerate(data["request_observations"]["rows"], start=1):
-        rec = dict(zip(cols, row))
-        rec["ts"] = start + timedelta(seconds=rec.pop("timestamp"))
-        rec["id"] = f"REQ-{n:05d}"
-        obs.append(SimpleNamespace(**rec))
-    return SimpleNamespace(data=data, start=start, end=end, observations=obs,
-                           rps=float(data["window"]["requests_per_second"]))
+    loaded = FixtureLoader(root).load(scenario, reading)
+    return SimpleNamespace(
+        loaded=loaded,
+        start=loaded.window_start,
+        end=loaded.window_end,
+        rps=loaded.requests_per_second,
+        observations=[SimpleNamespace(**r) for r in loaded.requests],
+        metrics=[SimpleNamespace(**m) for m in loaded.metrics],
+    )
 
 
 def pytest_configure(config):

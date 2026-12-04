@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any
 
+from sardar.domain.slo.metric_path import MetricPathSpec, parse_metric_path
+
 BUDGETING_METHODS = ("occurrences", "timeslices")
 LONG_WINDOW_ASSUMPTIONS = ("sustained", "prior_clean")
 
@@ -46,6 +48,7 @@ class SloConfig:
     long_window_assumption: str
     min_requests: int
     version: str
+    metric_path: MetricPathSpec | None = None
 
     def service(self, name: str) -> ServiceSlo | None:
         return self.services.get(name)
@@ -116,6 +119,14 @@ def parse_slo_config(raw: dict[str, Any], version: str = "v1") -> SloConfig:
     min_requests = int(raw.get("min_requests", 0))
     _require(min_requests >= 0, "min_requests must not be negative")
 
+    try:
+        metric_path = parse_metric_path(raw.get("metric_path"))
+    except (KeyError, AttributeError) as exc:
+        raise SloConfigError(f"metric_path is incomplete: {exc}") from exc
+    if metric_path:
+        for rule_id in metric_path.exclusions:
+            _require(rule_id in seen, f"metric_path.exclusions.{rule_id} names no exclusion rule")
+
     return SloConfig(
         services=services,
         exclusions=tuple(exclusions),
@@ -123,4 +134,5 @@ def parse_slo_config(raw: dict[str, Any], version: str = "v1") -> SloConfig:
         long_window_assumption=assumption,
         min_requests=min_requests,
         version=version,
+        metric_path=metric_path,
     )
