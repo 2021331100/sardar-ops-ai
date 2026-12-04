@@ -66,6 +66,20 @@ function StepDetail({ s }: { s: TrajectoryStep }) {
   );
 }
 
+/** Each attribution attempt starts a new agent run whose step numbers restart at 1. */
+function agentRuns(steps: { event_id: string; stage: string; step: number }[]): Map<string, number> {
+  const out = new Map<string, number>();
+  let run = 0;
+  let last = Infinity;
+  for (const s of steps) {
+    if (s.stage !== "agent") continue;
+    if (s.step <= last) run += 1;
+    last = s.step;
+    out.set(s.event_id, run);
+  }
+  return out;
+}
+
 export default function TrajectoryTab({ incidentId }: { incidentId: string }) {
   const t = useTrajectory(incidentId);
   const [asking, setAsking] = useState(false);
@@ -86,6 +100,7 @@ export default function TrajectoryTab({ incidentId }: { incidentId: string }) {
 
   const { steps, guardrails, taken_over, tokens } = t.data;
   const agentSteps = steps.filter((s) => s.stage === "agent");
+  const runOf = agentRuns(steps);
   const ms = steps.reduce((n, s) => n + (s.duration_ms || 0), 0);
 
   return (
@@ -148,14 +163,25 @@ export default function TrajectoryTab({ incidentId }: { incidentId: string }) {
           renderExpanded={(s) => <StepDetail s={s} />}
           selectedKey={cursor === null ? undefined : steps[cursor]?.event_id}          empty={<Empty title="The agent has not run for this incident" hint="Steps appear while the incident is attributed." />}
           columns={[
-            { id: "n", header: "#", numeric: true, cell: (s) => s.step },
-            { id: "stage", header: "Stage", mono: true, cell: (s) => s.stage },
+            { id: "n", header: "#", numeric: true, cell: (s) => steps.indexOf(s) + 1 },
+            {
+              id: "stage",
+              header: "Stage",
+              cell: (s) =>
+                runOf.has(s.event_id) ? (
+                  <span className="whitespace-nowrap">
+                    <Mono>agent</Mono> <span className="text-text-3">run {runOf.get(s.event_id)}, step {s.step}</span>
+                  </span>
+                ) : (
+                  <Mono>{s.stage}</Mono>
+                ),
+            },
             { id: "tool", header: "Tool", mono: true, cell: (s) => s.tool ?? "—" },
             { id: "summary", header: "What and why", cell: (s) => s.reasoning_summary },
             { id: "guards", header: "Guards", cell: (s) => <Guards gates={s.guardrails} /> },
             { id: "tok", header: "Tokens", numeric: true, cell: (s) => s.tokens_in + s.tokens_out },
             { id: "ms", header: "ms", numeric: true, cell: (s) => s.duration_ms },
-            { id: "at", header: "At", cell: (s) => <Timestamp value={s.at} format="time" /> },
+            { id: "at", header: "At", cell: (s) => <Timestamp value={s.at} /> },
           ]}
         />
       </Panel>
