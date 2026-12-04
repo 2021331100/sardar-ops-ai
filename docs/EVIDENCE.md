@@ -104,7 +104,7 @@ Limitations:
   - With `prometheus`, each stored window sample and each 72 h counter series is read from Prometheus for the same window and labels. The sample ids stay the stored ones, so evidence links keep resolving.
   - Run facts and request observations always come from the replayed store, because Prometheus has no per-request records.
   - If Prometheus cannot answer, the store's values are served instead. The report then shows `metrics_served_by: fixture (failover: …)`, and the open breaker shows in `/ready`.
-  - Tests: `tests/slo/test_review_fixes.py` (the swap, counters from Prometheus, failover). Label: implemented. Before this fix (issue #21) the setting was accepted but had no effect.
+  - Tests: `tests/slo/test_observe_review_fixes.py` (the swap, counters from Prometheus, failover). Label: implemented. Before this fix (issue #21) the setting was accepted but had no effect.
 - **Not run against the real stack:** this run did not use `pset_final/stack` because Docker Desktop was not running on the test machine. Label for a live run: **proposed** (not yet measured).
 
 ## Simulated post-remediation telemetry
