@@ -5,7 +5,7 @@ BIN     := $(VENV)/bin
 DB      ?= data/sardar.db
 export PYTHONPATH := backend/src
 
-.PHONY: setup venv fixtures migrate api api-8001 api-8002 worker lb web test lint gen-api reset kill-8001 kill-worker chaos-db-lock test-chaos measure-latency
+.PHONY: setup venv fixtures migrate api api-8001 api-8002 worker lb web test lint gen-api reset kill-8001 kill-worker chaos-db-lock test-chaos measure-latency up seed
 
 setup: venv fixtures migrate  ## venv + deps + fixtures + migrations (+ npm install when frontend/ exists)
 	@if [ -f frontend/package.json ]; then cd frontend && npm install; fi
@@ -29,6 +29,12 @@ api-8002:
 	SARDAR_INSTANCE=api-8002 $(BIN)/uvicorn sardar.app.main:app --port 8002
 api:  ## two instances (R17)
 	$(MAKE) -j2 api-8001 api-8002
+
+up:  ## everything for the demo: two API instances, worker, web (+ nginx :8080 when installed). Ctrl+C stops all
+	@if command -v nginx >/dev/null; then $(MAKE) -j5 api-8001 api-8002 worker lb web; else $(MAKE) -j4 api-8001 api-8002 worker web; fi
+
+seed:  ## demo data: replay every scenario through the running API (SEED=7 regenerates fixtures first)
+	$(BIN)/python infra/seed.py --api $$(command -v nginx >/dev/null && echo http://localhost:8080/api || echo http://localhost:8001/api) $(if $(SEED),--seed $(SEED),)
 
 worker:
 	$(BIN)/python -m sardar.app.worker
