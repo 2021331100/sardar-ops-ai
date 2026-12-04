@@ -16,11 +16,14 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header
 from pydantic import BaseModel, Field
 
-from sardar.app.deps import incident_command, require_writable
+from sardar.adapters.reasoning.learning_store import LearningStore
+from sardar.app.config import settings
+from sardar.app.deps import clock, incident_command, require_writable
 from sardar.domain.codec import to_jsonable
 from sardar.domain.errors import ForbiddenRole, NotFound, ValidationFailed
 from sardar.domain.events import EventType
 from sardar.domain.incidents import HUMAN_ROLES
+from sardar.domain.learn.rules import LearnedRule
 from sardar.domain.types import Attribution, Candidate, EvidenceKind, EvidenceRef, Status
 
 router = APIRouter(tags=["attribution"])
@@ -41,6 +44,13 @@ class ReviewBody(BaseModel):
     action: Literal["confirm", "correct", "decline"]
     rationale: str = Field(min_length=1, description="Why; recorded in history and used by Learn")
     correction: Correction | None = None
+    rule: dict | None = Field(
+        default=None,
+        description=(
+            "Optional rule for later attributions: {kind: intent, author?, message_prefix?, intent} or "
+            "{kind: exclude_object, object_ref, service?}"
+        ),
+    )
 
 
 def _current(incident_id: str) -> tuple[object, Attribution]:
@@ -123,6 +133,22 @@ def review_attribution(incident_id: str, body: ReviewBody, x_role: Role, x_actor
         )
         event = EventType.CAUSE_CORRECTED
 
+    if body.rule is not None:
+        try:
+            LearnedRule.from_dict("COR-check", body.rationale, body.rule)
+        except ValueError as exc:
+            raise ValidationFailed("Invalid learning rule", detail=str(exc)) from None
+    correction_id = LearningStore(settings().db_path).add_correction(
+        incident_id=incident_id,
+        kind=body.action,
+        actor=x_actor,
+        role=x_role,
+        before=to_jsonable(att),
+        after=to_jsonable(after),
+        rationale=body.rationale,
+        rule=body.rule,
+        at=clock().now(),
+    )
     svc.record(
         incident_id,
         event,
@@ -132,6 +158,8 @@ def review_attribution(incident_id: str, body: ReviewBody, x_role: Role, x_actor
             "actor": x_actor,
             "action": body.action,
             "rationale": body.rationale,
+            "correction_id": correction_id,
+            "rule": body.rule,
             "before": to_jsonable(att),
             "after": to_jsonable(after),
         },

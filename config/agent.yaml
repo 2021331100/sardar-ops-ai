@@ -54,3 +54,18 @@ attribution:
   failure_window_points: 60        # minutes of 1-minute counters read for the failure profile
   require_evidence_kinds: [metric, log, span]
   min_ruled_out: 1
+
+# Labelled cases for calibration (R14). Labels only measure the attribution; they never feed it.
+# expect: attribute (a cause should be named) | abstain (evidence is insufficient or a human must choose).
+# Source: statement section 21 expected outcomes (pset_final/tests/acceptance/cases-part2.json) and,
+# where an exact answer exists, the organizer's acceptance file (answer_from).
+calibration:
+  cases:
+    - {file: corrected/scenario-A.compact.json, expect: attribute, answer_from: pset_final/tests/acceptance/cases-part1.json#A}
+    - {file: scenario-A.compact.json, expect: attribute, answer_from: pset_final/tests/acceptance/cases-part1.json#A}
+    - {file: advanced/scenario-I.json, expect: attribute}   # both ranked, mesh limit first
+    - {file: advanced/scenario-J.json, expect: attribute}   # attribution by mechanism
+    - {file: advanced/scenario-K.json, expect: abstain}     # change outside git: a human confirms the correlated change
+    - {file: advanced/scenario-L.json, expect: abstain}     # mesh exonerated: no mesh cause
+    - {file: advanced/scenario-P.json, expect: abstain}     # insufficient evidence
+    - {file: advanced/scenario-Q.json, expect: attribute}   # real cause despite injection

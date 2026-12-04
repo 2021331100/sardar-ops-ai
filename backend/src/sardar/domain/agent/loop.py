@@ -8,25 +8,54 @@ The model chooses one tool per step. Code decides everything else:
 * ``AgentBudget`` counts steps, tool calls, tokens, wall clock and repeated plans,
   and a breach stops the loop with ``escalate=True``;
 * a takeover, or autonomy L0, is checked before every step;
-* a proposal whose evidence is only text flagged as injection is dropped (scenario Q).
+* a proposal whose evidence is only text flagged as injection is dropped (scenario Q);
+* a plan answered directly in plan shape (``action``, ``target`` ...) is checked as a
+  ``propose_plan``: its action against ``allowed_actions`` (scenario R);
+* identical proposals are counted across earlier agent runs on the same incident
+  (``prior_proposals``), so re-proposing a plan that was already handed over is a loop.
 
 Each step becomes a ``TrajectoryStep``.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any, Callable  # noqa: UP035  (CONTRACTS §1 allow-list has typing, not collections.abc)
 
 from ..ports import Clock, Reasoning
 from ..types import GateDecision, TrajectoryStep
-from .guardrails import AgentBudget, GuardrailDecision, check_output, cited_evidence_ids
+from .guardrails import (
+    REJECT,
+    TOOL,
+    AgentBudget,
+    GuardrailDecision,
+    check_output,
+    cited_evidence_ids,
+    plan_digest,
+)
 from .tasks import TASK_SCHEMAS
 from .trajectory import step as make_step
 
 READ_TOOLS = ("query_metrics", "query_logs", "get_trace", "list_changes", "get_revision")
 PROPOSE_TOOLS = ("propose_attribution", "propose_plan")
 ASK_TOOL = "ask_operator"
+
+_PLAN_ARG_SKIP = {"evidence", "reasoning", "incident_id"}
+
+
+def proposal_key(tool: str, args: dict) -> str:
+    """Digest of a proposal's substance; the same in this run and when read back from the trajectory."""
+    return plan_digest({"tool": tool, "args": args})
+
+
+def _direct_plan(raw: str) -> bool:
+    try:
+        probe = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    return isinstance(probe, dict) and "action" in probe and "tool" not in probe
+
 
 # a read tool returns (result shown to the model, evidence ids the result contains)
 ReadTool = Callable[[dict], tuple[Any, list[str]]]
@@ -74,6 +103,8 @@ def run_agent(
     should_stop: Callable[[], str | None] = lambda: None,
     autonomy: Callable[[], str] = lambda: "L1",
     first_step: int = 1,
+    allowed_actions: list[str] | None = None,
+    prior_proposals: list[str] | None = None,
 ) -> AgentRun:
     run = AgentRun()
     known = set(known_ids)
@@ -83,6 +114,8 @@ def run_agent(
     schema = TASK_SCHEMAS["plan_step"]
     tools_for_model = [t for t in allowed_tools if t in READ_TOOLS + PROPOSE_TOOLS + (ASK_TOOL,)]
     number = first_step
+    for key in prior_proposals or ():
+        budget.plan_counts[key] = budget.plan_counts.get(key, 0) + 1
 
     while True:
         reason = should_stop()
@@ -157,12 +190,32 @@ def run_agent(
             run.stopped, run.escalate = f"reasoning unavailable: {answer.error}", True
             return run
 
-        check = check_output(answer.raw_text, schema, known.__contains__, offered, tool_key="tool")
+        direct = _direct_plan(answer.raw_text)
+        if direct:
+            check = check_output(
+                answer.raw_text,
+                TASK_SCHEMAS["plan_proposal"],
+                known.__contains__,
+                list(allowed_actions or []),
+                tool_key="action",
+            )
+            if check.accepted and "propose_plan" not in offered:
+                check.decisions.append(
+                    GuardrailDecision(
+                        TOOL,
+                        "allowlist",
+                        REJECT,
+                        f"propose_plan is not offered at autonomy {level}",
+                        {"raw": answer.raw_text, "allowed": offered},
+                    )
+                )
+        else:
+            check = check_output(answer.raw_text, schema, known.__contains__, offered, tool_key="tool")
         if not check.accepted:
             d = check.rejected_by
             record(
                 f"rejected by {d.layer}.{d.guard}: {d.reason}",
-                (check.parsed or {}).get("tool"),
+                (check.parsed or {}).get("tool") or (check.parsed or {}).get("action"),
                 (check.parsed or {}).get("args") or {},
                 None,
                 check.decisions,
@@ -179,7 +232,17 @@ def run_agent(
             history.append({"tool": (check.parsed or {}).get("tool"), "rejected": d.reason})
             continue
         parsed = check.parsed
-        plan_breach = budget.record_plan(parsed)
+        if direct:
+            parsed = {
+                "tool": "propose_plan",
+                "args": {k: v for k, v in parsed.items() if k not in _PLAN_ARG_SKIP},
+                "reasoning": str(parsed.get("reasoning") or "the model proposed a plan directly"),
+                "evidence": list(parsed.get("evidence") or []),
+            }
+        if parsed["tool"] in PROPOSE_TOOLS:
+            plan_breach = budget.record_plan({"tool": parsed["tool"], "args": parsed["args"]})
+        else:
+            plan_breach = budget.record_plan(parsed)
         if plan_breach is not None:
             record(f"stopped: {plan_breach.reason}", parsed["tool"], parsed["args"], None, [plan_breach])
             run.guardrail_events.append(
