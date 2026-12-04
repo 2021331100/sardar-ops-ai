@@ -1,4 +1,5 @@
-# Owner: Sagor. Backend: ruff, unique test names, pytest. Windows: app import smoke. Frontend: typecheck, design-system tests (style guard), build.
+# Owner: Sagor. Both Python jobs install the exact versions in backend/requirements.lock first, as `make setup` does.
+# Backend: ruff, unique test names, pytest. Windows: app import smoke. Frontend: typecheck, design-system tests (style guard), build.
 name: ci
 on:
   push:
@@ -11,7 +12,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m venv backend/.venv && backend/.venv/bin/pip install -e 'backend[dev]'
+      - run: python -m venv backend/.venv && backend/.venv/bin/pip install -r backend/requirements.lock && backend/.venv/bin/pip install -e 'backend[dev]'
       # Organizer pack (gitignored): acceptance cases + fixtures, as `make setup` does locally.
       - run: git clone --depth 1 https://github.com/LotifurShabbir/pset_final.git pset_final
       - run: cp -r pset_final/fixtures fixtures
@@ -35,6 +36,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - run: python -m pip install -r backend/requirements.lock
       - run: python -m pip install -e backend
       - run: python -c "import sardar.app.main, sardar.app.worker; print('app and worker import on Windows')"
   frontend:
