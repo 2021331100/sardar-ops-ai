@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import FIXTURES, load_run
+
 from sardar.adapters.ingest.fixture_loader import FixtureError, FixtureLoader
 from sardar.domain.slo.config import SloConfigError, parse_slo_config
 from sardar.domain.slo.evaluate import evaluate_requests

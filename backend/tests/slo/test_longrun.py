@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 import pytest
 import yaml
 from conftest import FIXTURES
+
 from sardar.adapters.ingest.fixture_loader import FixtureLoader
 from sardar.domain.slo.config import SloConfigError, parse_slo_config
 from sardar.domain.slo.counters import CounterSeries, Timeline, increases, scan_counters

@@ -96,7 +96,7 @@ def compute_indicator(observations: Iterable[Any], rules: list[ExclusionRule],
         bad_obs = is_bad(obs)
         raw_bad += bad_obs
         hits = [r.matches(obs) for r in rules]
-        active_hits = [h and e for h, e in zip(hits, enabled)]
+        active_hits = [h and e for h, e in zip(hits, enabled, strict=True)]
         n_active = sum(active_hits)
         if n_active == 0:
             total += 1

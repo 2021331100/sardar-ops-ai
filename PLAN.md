@@ -89,7 +89,8 @@ sardar-ops-ai/
 │   │       ├─ cause/ trajectory/ learn/        (Omi)
 │   │       └─ plan/ approvals/ controls/       (Ebratul)
 ├─ infra/  nginx.conf, docker-compose.yml (pset stack + আমাদের ২টা API + worker)   (Sagor)
-└─ sim/infra-mesh/  local git repo — simulated GitOps source  (Ebratul)
+├─ sim/infra-mesh/  local git repo — simulated GitOps source  (Ebratul)
+└─ deploy/vps/  VPS-এর systemd + nginx config, deploy.sh; docs/DEPLOY.md  (Milon)
 ```
 
 ---
@@ -342,4 +343,5 @@ Q&A-এর জন্য প্রত্যেকে নিজের অংশ �
 - [ ] Architecture test, unit, acceptance — সব সবুজ
 - [ ] ৫টা ADR, C4 diagram, EVIDENCE.md (implemented / simulated / measured / proposed লেবেল)
 - [ ] শেষ commit hash লেখা, submission form জমা
+- [ ] Frozen commit VPS-এ deploy (`bash deploy/vps/deploy.sh`, Milon); https://mucse.acllubricants.com ও `DEPLOYED_COMMIT` মিলিয়ে judges-কে দেওয়া
 - [ ] প্রত্যেকে নিজের contribution ব্যাখ্যা করতে পারে
