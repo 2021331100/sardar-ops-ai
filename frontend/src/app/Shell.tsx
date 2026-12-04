@@ -62,10 +62,24 @@ function DegradedBanner() {
       </div>
     );
   }
-  if (status.data && !status.data.ready) {
+  const data = status.data;
+  if (!data) return null;
+  if (!data.ready || data.read_only) {
     return (
       <div className="border-b border-sev2 bg-sev2-soft px-4 py-2 text-sev2">
-        Read-only degraded mode: {status.data.db}. Analysis stays readable; remediation is refused.
+        Read-only degraded mode: {data.db}. Analysis stays readable; remediation is refused.
+      </div>
+    );
+  }
+  const others = (data.degraded ?? []).filter((d) => d !== "store_read_only");
+  if (others.length > 0) {
+    const worker = others.includes("worker");
+    const breakers = others.filter((d) => d !== "worker");
+    return (
+      <div className="border-b border-border bg-surface-2 px-4 py-2 text-text-2">
+        {worker && <>Worker not running ({data.worker?.reason ?? "no heartbeat"}): queued runs and actions wait until it is back. </>}
+        {breakers.length > 0 && <>Dependency unavailable: {breakers.join(", ")}. </>}
+        Incident data stays readable.
       </div>
     );
   }
