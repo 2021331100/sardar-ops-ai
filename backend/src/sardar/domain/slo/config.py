@@ -49,6 +49,7 @@ class SloConfig:
     min_requests: int
     version: str
     metric_path: MetricPathSpec | None = None
+    prior_clean_beyond_data_readings: tuple[str, ...] = ()
 
     def service(self, name: str) -> ServiceSlo | None:
         return self.services.get(name)
@@ -135,4 +136,5 @@ def parse_slo_config(raw: dict[str, Any], version: str = "v1") -> SloConfig:
         min_requests=min_requests,
         version=version,
         metric_path=metric_path,
+        prior_clean_beyond_data_readings=tuple(str(r) for r in raw.get("prior_clean_beyond_data_readings") or ()),
     )

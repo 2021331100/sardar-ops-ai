@@ -114,4 +114,9 @@ burn_rate_ladder:             # long AND short window must both burn
 # Both readings are shown in the UI; this one decides paging.
 long_window_assumption: sustained
 
+# For these fixture readings a tier whose short window is longer than the data (on a 5-minute
+# fixture: the 6h/30m tier and beyond) reads prior_clean, whatever the assumption above says:
+# nothing in the data shows the rate held for even the short window. The 1h/5m tier is unchanged.
+prior_clean_beyond_data_readings: [part1]
+
 min_requests: 100             # below this many user-visible requests: "insufficient traffic", no burn alert
