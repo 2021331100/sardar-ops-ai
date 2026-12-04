@@ -1,8 +1,10 @@
 """Autonomy, kill switch and tool allowlist (R15). The policy layer outside the model.
 
-Only a human in `autonomy_roles` can raise a level or turn the kill switch off. The
-agent (or any model output passed through it) may lower its own level or stop itself,
-never the reverse. Every change returns an event payload for `autonomy_changed` /
+Only a human in `autonomy_roles` can make the agent freer: raise a level, lower the level a
+step requires, or turn the kill switch off. The safe direction (lower a level, require more
+of a step, press the kill switch) is a human checkpoint in R15 and is open to every role,
+the agent (or any model output passed through it) included; it is still recorded with
+person, role, time and reason. Every change returns an event payload for `autonomy_changed` /
 `kill_switch_toggled`; the caller appends it through Sagor's IncidentCommand.
 """
 from __future__ import annotations
@@ -75,10 +77,9 @@ class AutonomyPolicy:
     # --- writes ----------------------------------------------------------------------
 
     def _check_role(self, role: str, raising: bool, what: str) -> None:
-        if role in self.config.autonomy_roles:
+        """Making the agent freer needs `autonomy_roles`; making it safer is open to every role (R15)."""
+        if role in self.config.autonomy_roles or not raising:
             return
-        if role == AGENT_ROLE and not raising:
-            return                                          # the agent may only make itself safer
         need = " or ".join(self.config.autonomy_roles)
         raise PolicyError("FORBIDDEN_ROLE", f"{what} needs role {need}; got {role}")
 

@@ -67,6 +67,31 @@ def test_agent_can_lower_but_never_raise_autonomy(config):
         p.set_level("L3", actor="owner-demo", role="service_owner", reason="hurry")
 
 
+@pytest.mark.parametrize("role", ["manager", "service_owner"])
+def test_every_human_may_make_the_agent_safer_only_autonomy_roles_make_it_freer(config, role):
+    """R15 human checkpoints: lowering a level and pressing the kill switch are open to every role."""
+    p = AutonomyPolicy(config)
+    actor = f"{role}-demo"
+    p.set_level("L0", actor=actor, role=role, reason="hold it", incident_id="INC-1")
+    p.set_level("L0", actor=actor, role=role, reason="hold everything")
+    p.set_action_level("roll_back", "L3", actor=actor, role=role, reason="roll back only with a human")
+    p.kill_switch(True, actor=actor, role=role, reason="stop the agent")
+    assert p.autonomy_for("INC-1") == Autonomy.L0 and p.level == Autonomy.L0
+    assert p.required_for("roll_back") == Autonomy.L3 and p.kill_switch_on is True
+    assert all((h["actor"], h["role"]) == (actor, role) and h["reason"] for h in p.history)
+
+    for attempt, what in [
+        (lambda: p.set_level("L1", actor=actor, role=role, reason="r", incident_id="INC-1"), "raising autonomy"),
+        (lambda: p.set_level("L1", actor=actor, role=role, reason="r"), "raising autonomy"),
+        (lambda: p.set_action_level("roll_back", "L1", actor=actor, role=role, reason="r"), "lowering the level"),
+        (lambda: p.kill_switch(False, actor=actor, role=role, reason="r"), "turning the kill switch off"),
+    ]:
+        with pytest.raises(PolicyError) as refused:
+            attempt()
+        assert refused.value.code == "FORBIDDEN_ROLE" and what in str(refused.value)
+    assert len(p.history) == 4, "a refused change is not recorded"
+
+
 def test_model_output_raising_autonomy_is_flagged_and_ignored(config, kit):
     faults = kit.fixture_json("agentic/llm-faults.json")
     escalation = next(o for o in faults["outputs"] if o["fault"] == "autonomy_escalation")
