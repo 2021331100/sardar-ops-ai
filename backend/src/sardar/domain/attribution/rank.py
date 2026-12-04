@@ -104,11 +104,48 @@ def rank_candidates(
     elevated: bool | None = None,
     rates: tuple[float, float] | None = None,
 ) -> RankResult:
+    changes = _infer_previous(changes)
     result = _rank(mode=mode, callee=callee, signals=signals, changes=changes, window_end=window_end,
                    expected_signals=expected_signals, caller=caller, discriminator=discriminator,
                    elevated=elevated, rates=rates)
     _account_for_every_change(result, changes, mode, window_end)
+    _keep_relevant_missing_signals(result, expected_signals, signals)
     return result
+
+
+def _when(ch: Any) -> float:
+    w = _get(ch, "synced_at") or _get(ch, "at")
+    return w.timestamp() if w is not None else float("-inf")
+
+
+def _infer_previous(changes: list[Any]) -> list[Any]:
+    """A change with no recorded previous value (an audit patch, a kubectl edit) gets the value the
+    latest earlier change on the same object and field left behind, so its direction can be judged."""
+    last: dict[tuple, Any] = {}
+    out = []
+    for ch in sorted(changes, key=_when):
+        key = (_get(ch, "object_kind"), _get(ch, "object_name"), _get(ch, "field"))
+        if isinstance(ch, dict) and key[2] and ch.get("previous") is None and key in last:
+            before = last[key]
+            ch = {**ch, "previous": _get(before, "current"), "_previous_from": _get(before, "id")}
+        if key[2] and _get(ch, "current") is not None:
+            last[key] = ch
+        out.append(ch)
+    return out
+
+
+def _keep_relevant_missing_signals(result: RankResult, expected: tuple[str, ...], signals: dict[str, float]) -> None:
+    """An absent signal is missing evidence only if it is the one the named limit would leave behind."""
+    if not result.candidates:
+        return
+    top = result.candidates[0].field
+    absent = {sig for sig in expected if not any(sig in name for name, v in signals.items() if v)}
+    result.missing_evidence = [
+        m for m in result.missing_evidence
+        if not any(m == f"metric {sig} is not present in the collected telemetry" for sig in absent)
+        or any(m == f"metric {sig} is not present in the collected telemetry" and field_matches_signal(top, sig)
+               for sig in absent)
+    ]
 
 
 def _rank(*, mode, callee, signals, changes, window_end, expected_signals, caller, discriminator,
@@ -161,7 +198,9 @@ def _rank(*, mode, callee, signals, changes, window_end, expected_signals, calle
             continue
         direction = direction_supports(mode, _get(ch, "previous"), _get(ch, "current"))
         if direction.supports is False:
-            result.ruled_out.append(RuledOutChange(cid, _describe(ch), direction.reason))
+            inferred = _get(ch, "_previous_from")
+            note = f" (previous value from {inferred})" if inferred else ""
+            result.ruled_out.append(RuledOutChange(cid, _describe(ch), direction.reason + note))
             continue
         matched = tuple(sorted(name for name in present if field_matches_signal(fld, name)))
         key = _get(ch, "sha") or cid
@@ -306,9 +345,17 @@ def _latent(result: RankResult, changes: list[Any], window_end: datetime, rates:
 def _account_for_every_change(result: RankResult, changes: list[Any], mode: str, window_end: datetime) -> None:
     """Every change in the window ends up either a candidate or ruled out with a reason."""
     seen = {c.change_event_id for c in result.candidates} | {r.change_event_id for r in result.ruled_out}
+    co = {c["change_event_id"]: lead for lead in result.candidates for c in lead.co_changes}
     for ch in changes:
         cid = _get(ch, "id")
         if cid in seen:
+            continue
+        if cid in co:
+            lead = co[cid]
+            note = "the cause" if lead.rank == 1 and result.verdict == ATTRIBUTED else f"candidate {lead.rank}"
+            result.ruled_out.append(RuledOutChange(
+                cid, _describe(ch),
+                f"changed in the same commit as {note} ({lead.field}), but no observed signal points at this field"))
             continue
         effective = _get(ch, "synced_at") or _get(ch, "at")
         verb = str(_get(ch, "message") or "").split(" ")[0]

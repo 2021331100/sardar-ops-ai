@@ -28,7 +28,7 @@ from ..types import (
     RuledOut,
     Span,
 )
-from .classify import UPSTREAM_ERROR, expected_metrics, flag_from_log_text
+from .classify import HOST_EJECTION, POOL_OVERFLOW, UPSTREAM_ERROR, expected_metrics, flag_from_log_text
 from .profile import FailureProfile, counter_increase, profile_from_calls, profile_from_counters
 from .rank import ATTRIBUTED, DECLINED, NEEDS_CHOICE, RankResult, rank_candidates
 
@@ -84,6 +84,26 @@ def _group_series(metrics: list[MetricSample]) -> list[_Series]:
     return list(groups.values())
 
 
+def _is_gauge(s: _Series) -> bool:
+    return s.labels.get("type") == "gauge" or s.name.endswith("_active")
+
+
+def _signal_mode(signals: dict[str, float], series: list[_Series]) -> tuple[str, str | None] | None:
+    """A mesh signal present in the window without errors above baseline (e.g. partial ejection).
+
+    Returns the mode it points at and the upstream named by the series' cluster label.
+    """
+    for mode in (HOST_EJECTION, POOL_OVERFLOW):
+        for sig in expected_metrics(mode):
+            names = [n for n, v in signals.items() if v and sig in n]
+            if names:
+                cluster = next(
+                    (x.labels.get("cluster") for x in series if x.name in names and x.labels.get("cluster")), None
+                )
+                return mode, normalise_service(cluster)
+    return None
+
+
 def _signals(series: list[_Series], points: int) -> tuple[dict[str, float], dict[str, list[str]]]:
     """Value per metric name: one-sample series as-is, multi-sample series as a counter increase."""
     values: dict[str, float] = {}
@@ -93,6 +113,8 @@ def _signals(series: list[_Series], points: int) -> tuple[dict[str, float], dict
             continue
         if len(s.samples) == 1:
             v = s.samples[0].value or 0.0
+        elif _is_gauge(s):
+            v = max((x for x in s.values[-points:] if x is not None), default=0.0)
         else:
             v = counter_increase(s.values[-(points + 1) :])[0]
         values[s.name] = values.get(s.name, 0.0) + v
@@ -195,6 +217,17 @@ def attribute(
             profile = from_counters
     mode = profile.mode or "unknown"
     signals, signal_ids = _signals(series, failure_window_points)
+    elevated = profile.elevated()
+    callee = profile.callee()
+    degraded = _signal_mode(signals, series) if elevated is False else None
+    if degraded is not None:
+        # no errors above baseline, but a mesh signal shows the limit acting (latency, not 503s)
+        mode, callee = degraded[0], degraded[1] or callee
+        profile.notes.append(
+            f"no errors above the baseline: {mode} shows only in its signal (degraded service, e.g. latency); "
+            "the availability indicator is not affected"
+        )
+        elevated = None
     callers = {}
     for call in bundle.failing_calls:
         if call.caller:
@@ -202,15 +235,15 @@ def attribute(
 
     rank = rank_candidates(
         mode=mode,
-        callee=profile.callee(),
+        callee=callee,
         signals=signals,
         changes=change_dicts,
         window_end=inputs.window_end,
         expected_signals=expected_metrics(mode),
         caller=dominant(callers),
         discriminator=profile.tally.discriminator(),
-        elevated=profile.elevated(),
-        rates=(profile.window_rate, profile.baseline_rate) if profile.elevated() is False else None,
+        elevated=elevated,
+        rates=(profile.window_rate, profile.baseline_rate) if elevated is False else None,
     )
 
     flag = _MODE_FLAG.get(mode)
@@ -270,8 +303,13 @@ def attribute(
 
     missing = list(rank.missing_evidence)
     if rank.verdict != ATTRIBUTED and mode == UPSTREAM_ERROR:
-        missing.extend(_dependency_lines(inputs.logs, profile.callee()))
+        missing.extend(_dependency_lines(inputs.logs, callee))
     unknowns = list(bundle.gaps) + list(profile.notes)
+    if any(r == "waypoint" for (_m, r) in profile.tally.by_mode_reporter):
+        unknowns.append(
+            f"failures are reported by a waypoint (ambient mode): the limit is enforced at {callee or 'the upstream'}'s"
+            " shared waypoint, so every caller that goes through it is affected, not only this one"
+        )
     cause = candidates[0] if rank.verdict == ATTRIBUTED and candidates else None
     verdict = rank.verdict
     if cause is not None:
@@ -312,12 +350,12 @@ def attribute(
         cause=cause,
         candidates=candidates,
         ruled_out=ruled_out,
-        failure_mode=None if mode == "unknown" or profile.elevated() is False else mode,
+        failure_mode=None if mode == "unknown" or elevated is False else mode,
         intent=intent,
         intent_reason=intent_reason,
         missing_evidence=missing,
         unknowns=unknowns,
-        narrative=_narrative(verdict, mode, profile.callee(), cause, rank.question, missing),
+        narrative=_narrative(verdict, mode, callee, cause, rank.question, missing),
         injection_flags=[ref for ref, _ in injection],
         sources_searched=list(inputs.sources_searched),
         produced_by=produced_by,
