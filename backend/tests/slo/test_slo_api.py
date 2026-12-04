@@ -141,7 +141,13 @@ def test_impact_and_budgets(client):
     b = client.get("/api/budgets").json()
     row = next(r for r in b["incidents"] if r["incident_id"] == inc.id)
     assert row["budget_consumed"] == 1200 and 0 < row["share_of_budget"] < 1
-    assert b["by_service"]["payments-api"] >= 1200
+    assert "by_service" not in b
+    grp = next(g for g in b["by_run"] if g["service"] == "payments-api" and g["run_id"] == run_id)
+    assert grp["budget_consumed"] >= 1200 and 0 < grp["share_of_budget"] < 1
+    run_b = replay(client, "D")                                      # second run: own budget, not summed
+    observe(run_b)
+    groups = [g for g in client.get("/api/budgets").json()["by_run"] if g["service"] == "payments-api"]
+    assert {g["run_id"] for g in groups} >= {run_id, run_b} and all(g["share_of_budget"] < 1 for g in groups)
 
 
 def test_services_and_overview(client):
