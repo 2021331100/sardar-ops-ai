@@ -149,7 +149,12 @@ def long_window_doc(run_id: str, cfg: ObserveConfig) -> dict[str, Any] | None:
                 r = ev.at(i)[0]
                 fast = r.tiers[0] if r.tiers else None
                 chart.append({"at": timeline.time_of(i), "sli": r.views[r.method].sli if r.views else None,
-                              "burn": fast.short.burn if fast else None, "no_data": r.no_data is not None,
+                              "long_burn": fast.long.burn if fast else None,
+                              "short_burn": fast.short.burn if fast else None,
+                              "threshold": fast.threshold if fast else None,
+                              "long_window": fast.long_window if fast else None,
+                              "short_window": fast.short_window if fast else None,
+                              "no_data": r.no_data is not None,
                               "page": r.page})
         out["indicators"].append({
             "id": spec.id, "kind": spec.kind, "group_by": spec.group_by, "budgeting_method": spec.budgeting_method,
