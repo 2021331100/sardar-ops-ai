@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cx } from "./lib/cx";
 import { Tooltip } from "./Tooltip";
+import { SECTION, type SectionFamily } from "./sections";
 
 export type Tone = "neutral" | "accent" | "sev1" | "sev2" | "sev3" | "ok" | "info";
 
@@ -13,6 +14,11 @@ export interface BadgeProps {
    */
   variant?: "soft" | "solid" | "outline" | "dot";
   mono?: boolean;
+  /**
+   * A section colour instead of a meaning tone, for a word that names a kind of thing (an action kind, a
+   * guard, an autonomy level) rather than a state. Soft and dot variants only.
+   */
+  color?: SectionFamily;
   title?: string;
   className?: string;
 }
@@ -47,21 +53,22 @@ const dot: Record<Tone, string> = {
   info: "bg-info",
 };
 
-export function Badge({ children, tone = "neutral", variant = "soft", mono, title, className }: BadgeProps) {
+export function Badge({ children, tone = "neutral", variant = "soft", mono, color, title, className }: BadgeProps) {
+  const sec = color && (variant === "soft" || variant === "dot") ? SECTION[color] : undefined;
   return (
     <span
       title={title}
       className={cx(
-        "inline-flex h-5 items-center gap-1.5 whitespace-nowrap rounded-sm border px-1.5 text-sm font-medium leading-none",
+        "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-badge border px-2.5 text-sm font-medium leading-none",
         mono && "font-mono",
-        (variant === "soft" || variant === "dot") && soft[tone],
+        sec ? cx(sec.soft, sec.border, sec.text) : (variant === "soft" || variant === "dot") && soft[tone],
         variant === "solid" && solid[tone],
         variant === "outline" && "border-border bg-surface text-text",
         className,
       )}
     >
       {(variant === "outline" || variant === "dot") && (
-        <span aria-hidden className={cx("h-1.5 w-1.5 shrink-0 rounded-full", dot[tone])} />
+        <span aria-hidden className={cx("h-2 w-2 shrink-0 rounded-full", sec ? sec.dotBg : dot[tone])} />
       )}
       {children}
     </span>
@@ -173,10 +180,13 @@ const autonomyLabel: Record<AutonomyValue, string> = {
   L3: "Act within guardrails",
 };
 
+// One colour per level, from watching (slate) to acting alone (tea green), so the four read apart at a glance.
+const autonomyColor: Record<AutonomyValue, SectionFamily> = { L0: "slate", L1: "sky", L2: "ochre", L3: "leaf" };
+
 export function AutonomyBadge({ level, className }: { level: AutonomyValue | string; className?: string }) {
   const label = autonomyLabel[level as AutonomyValue];
   return (
-    <Badge tone={level === "L0" ? "sev3" : level === "L3" ? "accent" : "neutral"} className={className}>
+    <Badge color={autonomyColor[level as AutonomyValue] ?? "slate"} className={className}>
       <span className="font-mono">{level}</span>
       {label && <span className="font-normal">{label}</span>}
     </Badge>

@@ -3,6 +3,7 @@
 // with the reader's name and role. `useNotifications()` is also what a header bell would use.
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Bell } from "lucide-react";
 import { api } from "../../api/client";
 import { useRole } from "../../app/role";
 import { Badge, Button, Empty, Mono, Panel, Select, Skeleton, Timestamp, cx, type Tone } from "../../ui";
@@ -25,6 +26,8 @@ export default function NotificationsPanel() {
 
   return (
     <Panel
+      color="sky"
+      icon={Bell}
       title="Notifications"
       description={
         inbox.data

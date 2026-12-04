@@ -3,27 +3,33 @@
  * Values are illustrative sample data for layout review, not app logic.
  */
 import { useState, type ReactNode } from "react";
-import { Check, Play, RotateCcw, ShieldOff } from "lucide-react";
+import { Check, CheckSquare, Gauge, Hourglass, ListOrdered, Play, RotateCcw, ShieldCheck, ShieldOff, Wallet } from "lucide-react";
 import {
+  ActionKindBadge,
   ApprovalBadge,
   AutonomyBadge,
   Badge,
   Banner,
   BurnChart,
   Button,
+  Checkbox,
   ConfirmDialog,
   Dialog,
   DiffValue,
   Drawer,
   Empty,
   EvidenceLink,
-  Checkbox,
   Field,
+  GuardBadge,
   IconButton,
   Input,
   KeyValue,
+  Keyword,
   Mono,
+  PAGES,
+  PageHeader,
   Panel,
+  SECTION,
   SafetyBadge,
   Select,
   SeverityBadge,
@@ -36,6 +42,7 @@ import {
   Textarea,
   Timeline,
   Timestamp,
+  cx,
   type BurnPoint,
   type Column,
   type StatusValue,
@@ -49,6 +56,10 @@ const tokenGroups: Array<{ name: string; tokens: string[] }> = [
   { name: "Text", tokens: ["text", "text-2", "text-3"] },
   { name: "Accent", tokens: ["accent", "accent-hover", "accent-soft", "accent-border"] },
   { name: "Navigation rail", tokens: ["nav-bg", "nav-surface", "nav-border", "nav-text", "nav-text-strong", "nav-accent"] },
+  {
+    name: "Section",
+    tokens: ["leaf", "sky", "teal", "ochre", "plum", "indigo", "moss", "slate"].flatMap((f) => [`sec-${f}`, `sec-${f}-soft`]),
+  },
   {
     name: "Meaning",
     tokens: [
@@ -234,10 +245,10 @@ export default function UiPreview() {
           </div>
           <Panel title="Type">
             <div className="flex flex-col gap-2">
-              <p className="m-0 text-lg font-semibold">Page title · 22px / 600</p>
-              <p className="m-0 text-md font-semibold">Section title · 16px / 600</p>
-              <p className="m-0 text-base">Body · 14px / 21px. Rollback held: farhana.akter@… changed this object 4 min ago.</p>
-              <p className="m-0 text-sm text-text-2">Secondary · 13px / 18px</p>
+              <p className="m-0 text-lg font-semibold">Page title · 26px / 600</p>
+              <p className="m-0 text-md font-semibold">Section title · 18px / 600</p>
+              <p className="m-0 text-base">Body · 16px / 24px. Rollback held: farhana.akter@… changed this object 4 min ago.</p>
+              <p className="m-0 text-sm text-text-2">Secondary · 14px / 20px</p>
               <p className="m-0">
                 <Mono>Mono · trafficPolicy.connectionPool.tcp.maxConnections · a41f9c2 · 4,260 / 30,000</Mono>
               </p>
@@ -245,10 +256,45 @@ export default function UiPreview() {
           </Panel>
         </Section>
 
+        <Section title="Section colours and page header">
+          <PageHeader
+            title="Approvals"
+            color="plum"
+            icon={CheckSquare}
+            description="Steps the safety chain held for a person. Approve, reject or escalate each one, with your reason."
+            actions={<Button variant="primary">Main action</Button>}
+          />
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            {PAGES.map((p) => (
+              <div key={p.path} className={cx("rounded-md border p-4", SECTION[p.color].soft, SECTION[p.color].border)}>
+                <div className={cx("font-semibold", SECTION[p.color].text)}>{p.title}</div>
+                <Mono muted>--sec-{p.color}</Mono>
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <Panel color="plum" icon={Hourglass} title="Waiting for a decision" description="color=plum, icon">
+              A tinted header names the block.
+            </Panel>
+            <Panel color="indigo" icon={Gauge} title="Autonomy" description="color=indigo">
+              Each block of a page gets its own family.
+            </Panel>
+            <Panel color="ochre" icon={Wallet} tone="sev1" title="Budgets" description="color=ochre, tone=sev1">
+              A meaning tone still wins the top strip.
+            </Panel>
+          </div>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Stat label="Default card" value="14.2" unit="/min" hint="last 5 min" />
+            <Stat label="Breach" value="142" unit="×" tone="sev1" hint="page ≥ 14.4×" />
+            <Stat label="Section card" value="3" color="teal" hint="color=teal" />
+            <Stat label="Plain" value="0" plain hint="plain, no card" />
+          </div>
+        </Section>
+
         <Section title="Buttons">
           <Panel>
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="primary" icon={Check}>
+              <Button variant="primary" icon={Check} hint="Lets this exact step run with these arguments">
                 Approve
               </Button>
               <Button variant="secondary" icon={Play}>
@@ -257,7 +303,7 @@ export default function UiPreview() {
               <Button variant="danger" icon={ShieldOff}>
                 Kill switch
               </Button>
-              <Button variant="ghost">Cancel</Button>
+              <Button variant="ghost">Mark read</Button>
               <Button variant="primary" loading>
                 Executing
               </Button>
@@ -268,7 +314,15 @@ export default function UiPreview() {
                 Small
               </Button>
               <IconButton label="Re-run verification" icon={RotateCcw} />
+              <Button variant="secondary" disabled>
+                Blocked
+              </Button>
             </div>
+            <p className="m-0 mt-3 text-sm text-text-2">
+              Every button has a fill and an edge at rest. Hover deepens the fill and lifts it 1px; pressing sets it
+              down. A blocked button turns grey and keeps its reason on hover. In a panel header a link looks like
+              the secondary button; an ID link (<a href="#ids" className="font-mono">INC-0003</a>) is a chip.
+            </p>
           </Panel>
         </Section>
 
@@ -302,6 +356,17 @@ export default function UiPreview() {
                 <Badge tone="info" mono>
                   reading: corrected
                 </Badge>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {["retry_with_backoff", "circuit_break", "fall_back", "roll_back", "open_revert_pr", "quarantine", "load_shed", "escalate"].map((k) => (
+                  <ActionKindBadge key={k} kind={k} />
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {["human_recency", "emergency", "self_heal_ownership", "sync_window", "idempotency", "blast_radius", "autonomy", "action_budget", "approval"].map((g) => (
+                  <GuardBadge key={g} guard={g} />
+                ))}
+                <Keyword color="teal">maxConnections</Keyword>
               </div>
             </div>
           </Panel>
@@ -397,8 +462,8 @@ export default function UiPreview() {
             <Tabs
               tabs={[
                 { id: "summary", label: "Summary", content: <p className="m-0 text-text-2">Summary tab content.</p> },
-                { id: "plan", label: "Plan & actions", count: 4, content: <p className="m-0 text-text-2">Plan tab content.</p> },
-                { id: "verify", label: "Verify & close", content: <p className="m-0 text-text-2">Verify tab content.</p> },
+                { id: "plan", label: "Plan & actions", count: 4, color: "indigo", icon: ListOrdered, content: <p className="m-0 text-text-2">Plan tab content: tab color=indigo.</p> },
+                { id: "verify", label: "Verify & close", color: "teal", icon: ShieldCheck, content: <p className="m-0 text-text-2">Verify tab content: tab color=teal.</p> },
                 { id: "history", label: "History", content: <Skeleton count={4} /> },
                 { id: "learn", label: "Learn", disabled: true, content: null },
               ]}

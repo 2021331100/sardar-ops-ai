@@ -116,7 +116,7 @@ export function Tooltip({ content, children, side = "top", id, className }: Tool
               top: pos.top,
               transform: TRANSFORM[pos.side],
             }}
-            className="pointer-events-none z-[60] w-max max-w-[320px] rounded-sm bg-text px-2 py-1 text-sm text-on-accent"
+            className="pointer-events-none z-[60] w-max max-w-[340px] rounded-sm bg-text px-3 py-2 text-sm text-on-accent shadow-raised"
           >
             {content}
           </span>,

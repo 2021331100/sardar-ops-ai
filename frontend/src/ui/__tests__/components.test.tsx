@@ -1,7 +1,23 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Button, Checkbox, ConfirmDialog, SeverityBadge, StatusBadge, Table, Tabs, Timestamp, Tooltip, type Column } from "../index";
+import {
+  ActionKindBadge,
+  AutonomyBadge,
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  GuardBadge,
+  SeverityBadge,
+  StatusBadge,
+  Table,
+  Tabs,
+  Timestamp,
+  Tooltip,
+  actionKindColor,
+  guardColor,
+  type Column,
+} from "../index";
 
 afterEach(cleanup);
 
@@ -19,6 +35,61 @@ describe("Button", () => {
     expect(btn.getAttribute("aria-disabled")).toBe("true");
     const describedBy = btn.getAttribute("aria-describedby")!;
     expect(document.getElementById(describedBy)?.textContent).toBe("Close needs a recorded verification");
+  });
+
+  it("has a fill and an edge at rest in every variant, and a blocked one loses its colour", () => {
+    render(
+      <>
+        <Button variant="primary">P</Button>
+        <Button variant="secondary">S</Button>
+        <Button variant="danger">D</Button>
+        <Button variant="ghost">G</Button>
+        <Button variant="secondary" disabledReason="not now">B</Button>
+      </>,
+    );
+    for (const name of ["P", "S", "D", "G"]) {
+      const cls = screen.getByRole("button", { name }).className;
+      expect(cls).toMatch(/(^|\s)bg-(accent|accent-soft|sev1|surface-2)(\s|$)/);
+      expect(cls).toMatch(/(^|\s)border-(accent-hover|accent-border|sev1-hover|border)(\s|$)/);
+      expect(cls).toMatch(/hover:bg-/);
+      expect(cls).not.toMatch(/(^|\s)bg-transparent(\s|$)/);
+    }
+    const blocked = screen.getByRole("button", { name: "B" }).className;
+    expect(blocked).toContain("bg-surface-3");
+    expect(blocked).not.toMatch(/hover:bg-/);
+    expect(blocked).not.toContain("bg-accent-soft");
+  });
+});
+
+describe("Keywords", () => {
+  it("colours a word by what it names, and falls back to slate for an unknown one", () => {
+    expect(actionKindColor("roll_back")).toBe(actionKindColor("open_revert_pr"));
+    expect(actionKindColor("escalate")).toBe("plum");
+    expect(actionKindColor("roll_back")).not.toBe(actionKindColor("load_shed"));
+    expect(guardColor("self_heal_ownership")).toBe(guardColor("sync_window"));
+    expect(guardColor("human_recency")).not.toBe(guardColor("blast_radius"));
+    expect(actionKindColor("something_new")).toBe("slate");
+    expect(guardColor("something_new")).toBe("slate");
+    render(
+      <>
+        <ActionKindBadge kind="roll_back" />
+        <GuardBadge guard="human_recency" />
+      </>,
+    );
+    expect(screen.getByText("roll_back").className).toContain("bg-sec-indigo-soft");
+    expect(screen.getByText("human_recency").className).toContain("text-sec-plum");
+  });
+
+  it("gives each autonomy level its own colour", () => {
+    render(
+      <>
+        {["L0", "L1", "L2", "L3"].map((l) => (
+          <AutonomyBadge key={l} level={l} />
+        ))}
+      </>,
+    );
+    const fills = ["L0", "L1", "L2", "L3"].map((l) => screen.getByText(l).parentElement!.className.match(/bg-sec-\w+-soft/)?.[0]);
+    expect(new Set(fills).size).toBe(4);
   });
 });
 
@@ -97,6 +168,25 @@ describe("Table", () => {
 });
 
 describe("Tabs", () => {
+  it("fills a tab at rest and paints the selected one in its own colour", () => {
+    render(
+      <Tabs
+        tabs={[
+          { id: "a", label: "Plan", color: "indigo", content: <p>plan</p> },
+          { id: "b", label: "Verify", color: "teal", content: <p>verify</p> },
+        ]}
+      />,
+    );
+    const plan = screen.getByRole("tab", { name: "Plan" });
+    const verify = screen.getByRole("tab", { name: "Verify" });
+    expect(plan.className).toContain("bg-sec-indigo-soft");
+    expect(plan.className).toContain("border-b-sec-indigo");
+    expect(verify.className).toContain("bg-surface-2");
+    expect(verify.className).toContain("hover:bg-sec-teal-soft");
+    fireEvent.click(verify);
+    expect(screen.getByRole("tab", { name: "Verify" }).className).toContain("border-b-sec-teal");
+  });
+
   it("opens the tab named in the URL hash and writes the hash on change", () => {
     window.history.replaceState(null, "", "#plan");
     render(

@@ -21,7 +21,14 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
   const inputId = id ?? auto;
   const hintId = hint ? `${inputId}-hint` : undefined;
   return (
-    <div className={cx("inline-flex items-start gap-2", className)}>
+    // The whole row is the target: it tints under the pointer, like every other pressable control.
+    <div
+      className={cx(
+        "-mx-2 inline-flex items-start gap-2.5 rounded-sm px-2 py-1.5 transition-colors duration-150",
+        !disabled && "hover:bg-accent-soft",
+        className,
+      )}
+    >
       <input
         ref={ref}
         id={inputId}
@@ -29,7 +36,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
         disabled={disabled}
         aria-describedby={hintId}
         onChange={(e) => onChange?.(e.target.checked)}
-        className="mt-[3px] h-3.5 w-3.5 shrink-0 cursor-pointer accent-accent disabled:cursor-not-allowed"
+        className="mt-[3px] h-[18px] w-[18px] shrink-0 cursor-pointer accent-accent disabled:cursor-not-allowed"
         {...rest}
       />
       <div className="min-w-0">

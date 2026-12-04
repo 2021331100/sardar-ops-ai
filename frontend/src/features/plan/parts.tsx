@@ -1,5 +1,5 @@
 // Owner: Ebratul. Small pieces shared by the plan, verify, approvals and controls screens.
-import { Badge, Banner, DiffValue, Mono } from "../../ui";
+import { Badge, Banner, DiffValue, GuardBadge, Mono } from "../../ui";
 import { errorInfo, verdictLabel, verdictTone, type ErrorInfo, type GateDecision, type PlanAction } from "./api";
 
 /** An API error as the server wrote it: code, message and the detail (who, when, what to do). */
@@ -39,10 +39,10 @@ export function ActionArgs({ action }: { action: Pick<PlanAction, "kind" | "targ
   if (fields.length) {
     return (
       <div className="flex flex-col gap-1">
-        <Mono muted>{String(a.object_ref ?? action.target)}</Mono>
+        <Mono muted className="break-all">{String(a.object_ref ?? action.target)}</Mono>
         {fields.map((f) => (
           <div key={f.field} className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-            <Mono>{f.field}</Mono>
+            <Mono className="break-all">{f.field}</Mono>
             <DiffValue before={show(f.from_value)} after={show(f.to_value)} />
           </div>
         ))}
@@ -85,9 +85,11 @@ export function GuardChain({ gate }: { gate: GateDecision[] }) {
   return (
     <ol className="flex flex-col divide-y divide-border rounded-sm border border-border">
       {gate.map((d, i) => (
-        <li key={d.guard} className="grid grid-cols-[24px_150px_120px_minmax(0,1fr)] items-baseline gap-2 px-2 py-1.5">
+        <li key={d.guard} className="grid grid-cols-[24px_210px_150px_minmax(0,1fr)] items-center gap-3 px-3 py-2">
           <span className="text-right font-mono text-sm tabular-nums text-text-3">{i + 1}</span>
-          <Mono>{d.guard}</Mono>
+          <span>
+            <GuardBadge guard={d.guard} />
+          </span>
           <span>
             <Badge tone={verdictTone[d.verdict]}>{verdictLabel[d.verdict]}</Badge>
           </span>

@@ -1,6 +1,7 @@
 // Owner: Ebratul. Verify & close tab (R6, R12): cause removed and symptom resolved are separate checks;
 // closure needs a recorded recovery and a human. Escalations show the evidence bundle handed over.
 import { useMemo, useState, type ReactNode } from "react";
+import { History, PackageOpen, ShieldCheck, Timer } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import { useRole } from "../../app/role";
@@ -20,6 +21,7 @@ import {
   Table,
   Timestamp,
   type Column,
+  cx,
 } from "../../ui";
 import {
   HUMAN_ROLES,
@@ -100,16 +102,28 @@ export default function VerifyTab({ incidentId }: { incidentId: string }) {
       <ErrorBanner title="Verification not run" error={verify.error} />
 
       <Panel
+        color="leaf"
+        icon={ShieldCheck}
         tone={inc.verification ? (recovered ? "ok" : "sev1") : undefined}
         title="Verification"
         description="Cause removed and symptom resolved are checked separately"
         actions={
           <>
             <StatusBadge status={inc.status} />
-            <Button onClick={() => verify.mutate()} loading={verify.isPending} disabledReason={verifyBlock}>
+            <Button
+              onClick={() => verify.mutate()}
+              loading={verify.isPending}
+              disabledReason={verifyBlock}
+              hint="Checks the changed field is restored and the error rate stays inside the SLO for the hold windows."
+            >
               Run verification
             </Button>
-            <Button variant="primary" onClick={() => setClosing(true)} disabledReason={closeBlock}>
+            <Button
+              variant="primary"
+              onClick={() => setClosing(true)}
+              disabledReason={closeBlock}
+              hint="Marks the incident resolved. Needs a recovered verification and a recovery note."
+            >
               Close incident
             </Button>
           </>
@@ -126,13 +140,13 @@ export default function VerifyTab({ incidentId }: { incidentId: string }) {
       </Panel>
 
       {latest && latest.windows.length > 0 && (
-        <Panel title="Hold windows" description="Post-remediation telemetry, newest verification" flush>
+        <Panel color="teal" icon={Timer} title="Hold windows" description="Post-remediation telemetry, newest verification" flush>
           <Table label="Hold windows" rows={latest.windows} rowKey={(w) => String(w.index)} columns={windowColumns(latest)} />
         </Panel>
       )}
 
       {list.length > 0 && (
-        <Panel title="Verification history" description={`${list.length} recorded`} flush>
+        <Panel color="slate" icon={History} title="Verification history" description={`${list.length} recorded`} flush>
           <Table
             label="Verification history"
             rows={[...list].reverse()}
@@ -177,7 +191,7 @@ export default function VerifyTab({ incidentId }: { incidentId: string }) {
 
 function Check({ label, ok, children }: { label: string; ok: boolean; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-1 rounded-sm border border-border px-3 py-2">
+    <div className={cx("flex min-w-0 flex-col gap-1.5 rounded-md border border-l-4 px-4 py-3", ok ? "border-ok-border border-l-ok bg-ok-soft" : "border-sev1-border border-l-sev1 bg-sev1-soft")}>
       <div className="flex items-center justify-between gap-2">
         <span className="font-medium text-text">{label}</span>
         <Badge tone={ok ? "ok" : "sev1"}>{ok ? "Yes" : "No"}</Badge>
@@ -209,7 +223,7 @@ function LatestVerification({ record }: { record: VerificationRecord }) {
           {record.burn.toFixed(1)}x burn)
         </Check>
       </div>
-      <div className="flex flex-wrap gap-x-8 gap-y-3">
+      <div className="grid gap-3 md:grid-cols-3">
         <Stat label="SLI before → after" value={<DiffValue before={pct(v.sli_before)} after={pct(v.sli_after)} />} />
         <Stat label="Held" value={v.hold_seconds} unit="s" hint={`${record.windows.length} windows`} />
         <Stat label="Burn rate after" value={record.burn.toFixed(1)} unit="x" deltaTone={v.symptom_resolved ? "good" : "bad"} />
@@ -274,7 +288,7 @@ function EvidenceBundle({ event, incidentId }: { event: HistoryEvent; incidentId
   const actions: BundleAction[] = b.actions ?? [];
   const cause = b.attribution?.cause;
   return (
-    <Panel tone="sev1" title="Escalation evidence bundle" description={<Timestamp value={event.ts} />}>
+    <Panel tone="sev1" icon={PackageOpen} title="Escalation evidence bundle" description={<Timestamp value={event.ts} />}>
       <div className="flex flex-col gap-3">
         <KeyValue
           items={[

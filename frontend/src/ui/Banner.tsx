@@ -26,9 +26,9 @@ export function Banner({ tone = "info", title, children, action, className }: Ba
   return (
     <div
       role={tone === "danger" || tone === "degraded" ? "alert" : "status"}
-      className={cx("flex items-start gap-2.5 rounded-sm border border-l-[3px] px-3 py-2.5", s.box, className)}
+      className={cx("flex items-start gap-3 rounded-sm border border-l-4 px-4 py-3", s.box, className)}
     >
-      <s.Icon size={16} className={cx("mt-0.5 shrink-0", s.icon)} aria-hidden />
+      <s.Icon size={20} className={cx("mt-0.5 shrink-0", s.icon)} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className={cx("font-semibold", s.title)}>{title}</div>
         {children && <div className="text-text-2">{children}</div>}

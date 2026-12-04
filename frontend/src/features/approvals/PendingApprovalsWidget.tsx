@@ -1,6 +1,7 @@
 // Owner: Ebratul. Overview widget: steps waiting for a human, soonest to escalate first.
 import { Link } from "react-router-dom";
-import { Badge, Empty, Mono, Panel, Skeleton } from "../../ui";
+import { Hourglass } from "lucide-react";
+import { ActionKindBadge, Empty, GuardBadge, Mono, Panel, Skeleton } from "../../ui";
 import { usePendingApprovals } from "../plan/api";
 import { ErrorBanner } from "../plan/parts";
 import { Countdown } from "./Countdown";
@@ -10,11 +11,13 @@ export default function PendingApprovalsWidget() {
   const rows = [...(data ?? [])].sort((a, b) => a.timeout_at.localeCompare(b.timeout_at));
   return (
     <Panel
+      color="plum"
+      icon={Hourglass}
       tone={rows.length > 0 ? "accent" : undefined}
       title="Pending approvals"
       description={data ? `${data.length} waiting` : undefined}
       actions={
-        <Link to="/approvals" className="text-accent underline-offset-2 hover:underline">
+        <Link to="/approvals" className="rounded-sm px-2 py-1 font-medium text-sec-plum underline-offset-2 transition-colors duration-150 hover:bg-surface hover:underline">
           All approvals
         </Link>
       }
@@ -30,13 +33,13 @@ export default function PendingApprovalsWidget() {
           {rows.slice(0, 5).map((r) => {
             const held = r.action?.gate.find((d) => d.verdict !== "allow");
             return (
-              <li key={r.action_id} className="flex items-center justify-between gap-3 py-1.5">
+              <li key={r.action_id} className="flex items-center justify-between gap-3 py-2.5">
                 <div className="flex min-w-0 items-baseline gap-2">
                   <Link to={`/incidents/${r.incident_id}#plan`} className="font-mono text-accent underline-offset-2 hover:underline">
                     {r.incident_id}
                   </Link>
-                  <Mono>{r.action?.kind ?? r.action_id}</Mono>
-                  {held && <Badge tone="sev2">{held.guard}</Badge>}
+                  {r.action?.kind ? <ActionKindBadge kind={r.action.kind} /> : <Mono>{r.action_id}</Mono>}
+                  {held && <GuardBadge guard={held.guard} />}
                 </div>
                 <Countdown until={r.timeout_at} />
               </li>
