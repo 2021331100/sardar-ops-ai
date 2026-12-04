@@ -26,6 +26,7 @@
 | nginx (domain) | `/etc/nginx/sites-available/sardar-ops-ai-domain` | `deploy/vps/nginx-sardar-ops-ai-domain.conf` |
 | Firewall | `ufw allow 8220/tcp` (comment `sardar-ops-ai`) | — |
 | Sign-in page + logo | `/srv/sardar-ops-ai/app/deploy/vps/auth/` | `deploy/vps/auth/login.html`, `logo.svg` |
+| Demo pre-fill | `/srv/sardar-ops-ai/demo.js` (`window.SARDAR_DEMO = {email, password}`; login page-এর field ভরে দেয়; শুধু server-এ, git-এ নয়। মুছে দিলে form খালি) | — |
 | Session map | `/etc/nginx/sardar-ops-ai-auth.conf` (`$cookie_sardar_session` → `$sardar_authed`; ভ্যালিড token শুধু এখানে) | `deploy/vps/nginx-sardar-ops-ai-auth.conf.example` |
 
 Media বা upload storage নেই; সব persistent state ওই একটা SQLite ফাইলে।
