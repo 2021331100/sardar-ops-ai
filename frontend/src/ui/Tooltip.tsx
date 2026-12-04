@@ -5,20 +5,38 @@ import { cx } from "./lib/cx";
 export interface TooltipProps {
   content: ReactNode;
   children: ReactNode;
-  /** Preferred side; top/bottom flip when there is no room. "right" is for icon-only navigation. */
-  side?: "top" | "bottom" | "right";
+  /**
+   * Preferred side; each flips to the opposite side when it has no room. "right" (and "left") sit beside the
+   * trigger, centred on it vertically: for icon-only navigation.
+   */
+  side?: Side;
   /** Lets a caller point aria-describedby at the tooltip text. */
   id?: string;
   className?: string;
 }
 
+type Side = "top" | "bottom" | "left" | "right";
+
 interface Position {
   left: number;
   top: number;
-  side: "top" | "bottom" | "right";
+  side: Side;
 }
 
 const GAP = 6;
+/** Distance the tooltip keeps from the viewport edge before it flips. */
+const EDGE = 8;
+
+const TRANSFORM: Record<Side, string> = {
+  top: "translate(-50%, -100%)",
+  bottom: "translate(-50%, 0)",
+  right: "translate(0, -50%)",
+  left: "translate(-100%, -50%)",
+};
+
+function beside(r: DOMRect, side: "left" | "right"): Position {
+  return { left: side === "right" ? r.right + GAP : r.left - GAP, top: r.top + r.height / 2, side };
+}
 
 /**
  * Hover/focus tooltip rendered in a portal, so it is never clipped by a
@@ -26,14 +44,15 @@ const GAP = 6;
  */
 export function Tooltip({ content, children, side = "top", id, className }: TooltipProps) {
   const anchor = useRef<HTMLSpanElement>(null);
+  const tip = useRef<HTMLSpanElement>(null);
   const [pos, setPos] = useState<Position | null>(null);
 
   const show = useCallback(() => {
     const el = anchor.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    if (side === "right") {
-      setPos({ left: r.right + GAP, top: r.top + r.height / 2, side: "right" });
+    if (side === "right" || side === "left") {
+      setPos(beside(r, side));
       return;
     }
     const roomAbove = r.top > 40;
@@ -46,6 +65,17 @@ export function Tooltip({ content, children, side = "top", id, className }: Tool
   }, [side]);
 
   const hide = useCallback(() => setPos(null), []);
+
+  // A side tooltip's width is known only once it renders: if it does not fit on its side and fits on the
+  // other, flip before the browser paints (the same rule top/bottom follow).
+  useLayoutEffect(() => {
+    if (!pos || (pos.side !== "left" && pos.side !== "right") || !tip.current || !anchor.current) return;
+    const width = tip.current.getBoundingClientRect().width;
+    const r = anchor.current.getBoundingClientRect();
+    const room = { right: window.innerWidth - EDGE - (r.right + GAP), left: r.left - GAP - EDGE };
+    const other = pos.side === "right" ? "left" : "right";
+    if (room[pos.side] < width && room[other] >= width) setPos(beside(r, other));
+  }, [pos]);
 
   // Close when the page scrolls; a fixed tooltip would otherwise drift.
   useLayoutEffect(() => {
@@ -77,14 +107,14 @@ export function Tooltip({ content, children, side = "top", id, className }: Tool
         !empty &&
         createPortal(
           <span
+            ref={tip}
             id={id}
             role="tooltip"
             style={{
               position: "fixed",
               left: pos.left,
               top: pos.top,
-              transform:
-                pos.side === "top" ? "translate(-50%, -100%)" : pos.side === "right" ? "translate(0, -50%)" : "translate(-50%, 0)",
+              transform: TRANSFORM[pos.side],
             }}
             className="pointer-events-none z-[60] w-max max-w-[320px] rounded-sm bg-text px-2 py-1 text-sm text-on-accent"
           >

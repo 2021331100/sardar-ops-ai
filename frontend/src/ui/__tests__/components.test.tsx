@@ -154,4 +154,47 @@ describe("Tooltip", () => {
     fireEvent.mouseLeave(anchor);
     expect(screen.queryByText("Incidents")).toBeNull();
   });
+
+  // jsdom has no layout: the anchor and the tooltip get a fixed box, the viewport is 1024px wide.
+  function sized(anchorBox: Partial<DOMRect>, tipWidth: number) {
+    return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const box = this.getAttribute("role") === "tooltip" ? { left: 0, right: tipWidth, width: tipWidth } : anchorBox;
+      return { top: 100, bottom: 120, height: 20, ...box } as DOMRect;
+    });
+  }
+
+  it("opens to the left, centred on the anchor", () => {
+    const spy = sized({ left: 500, right: 540, width: 40 }, 80);
+    render(
+      <Tooltip content="Plan" side="left">
+        <button type="button">p</button>
+      </Tooltip>,
+    );
+    fireEvent.mouseEnter(screen.getByRole("button").parentElement!);
+    const tip = screen.getByText("Plan");
+    expect(tip.style.left).toBe("494px");
+    expect(tip.style.top).toBe("110px");
+    expect(tip.style.transform).toBe("translate(-100%, -50%)");
+    spy.mockRestore();
+  });
+
+  it("flips a side tooltip that has no room to the other side, and keeps it when neither side fits", () => {
+    const spy = sized({ left: 900, right: 1000, width: 100 }, 120);
+    render(
+      <Tooltip content="Controls" side="right">
+        <button type="button">c</button>
+      </Tooltip>,
+    );
+    const anchor = screen.getByRole("button").parentElement!;
+    fireEvent.mouseEnter(anchor);
+    expect(screen.getByText("Controls").style.transform).toBe("translate(-100%, -50%)");
+    expect(screen.getByText("Controls").style.left).toBe("894px");
+    fireEvent.mouseLeave(anchor);
+    spy.mockRestore();
+
+    const wide = sized({ left: 900, right: 1000, width: 100 }, 2000);
+    fireEvent.mouseEnter(anchor);
+    expect(screen.getByText("Controls").style.transform).toBe("translate(0, -50%)");
+    wide.mockRestore();
+  });
 });
