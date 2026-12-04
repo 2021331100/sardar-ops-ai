@@ -35,6 +35,17 @@ class RuleOutcome:
 
 
 @dataclass(frozen=True)
+class RouteCount:
+    route: str
+    total: int        # user-visible requests on this route
+    bad: int
+
+    @property
+    def error_rate(self) -> float:
+        return _ratio(self.bad, self.total)
+
+
+@dataclass(frozen=True)
 class IndicatorResult:
     service: str | None
     raw_total: int
@@ -43,6 +54,7 @@ class IndicatorResult:
     bad: int
     rules: tuple[RuleOutcome, ...]
     included: tuple[tuple[datetime, bool], ...]   # (ts, bad) of user-visible requests
+    routes: tuple[RouteCount, ...] = ()           # user-visible counts per route
 
     @property
     def good(self) -> int:
@@ -79,6 +91,7 @@ def compute_indicator(observations: Iterable[Any], rules: list[ExclusionRule],
 
     raw_bad = total = bad = 0
     included: list[tuple[datetime, bool]] = []
+    by_route: dict[str, list[int]] = {}
     for obs in rows:
         bad_obs = is_bad(obs)
         raw_bad += bad_obs
@@ -89,6 +102,9 @@ def compute_indicator(observations: Iterable[Any], rules: list[ExclusionRule],
             total += 1
             bad += bad_obs
             included.append((obs.ts, bad_obs))
+            counts = by_route.setdefault(str(getattr(obs, "route", "") or "(none)"), [0, 0])
+            counts[0] += 1
+            counts[1] += bad_obs
         for i in range(n_rules):
             if hits[i]:
                 matched[i] += 1
@@ -123,4 +139,5 @@ def compute_indicator(observations: Iterable[Any], rules: list[ExclusionRule],
         bad=bad,
         rules=outcomes,
         included=tuple(included),
+        routes=tuple(RouteCount(r, t, b) for r, (t, b) in sorted(by_route.items())),
     )

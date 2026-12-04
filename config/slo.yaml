@@ -31,6 +31,12 @@ metric_path:                  # second, independent route to the same indicator 
     mesh-local-rate-limit: { status: "429" }
     retried-attempt: null     # edge counters count user requests, not retry attempts
 
+impact:                       # R3 blast radius and severity inputs
+  subset_rules: [canary-route]          # failures removed by these rules are a subset degradation (SEV-2)
+  retry_rules: [retried-attempt]        # these rules remove internal retry attempts (amplification)
+  retry_counters: { total: envoy_cluster_upstream_rq_total, retry: envoy_cluster_upstream_rq_retry }
+  pods: { ready: kube_pod_status_ready, restarts: kube_pod_container_status_restarts_total }
+
 burn_rate_ladder:             # long AND short window must both burn
   - { tier: 1, long: 1h,  short: 5m,  factor: 14.4, action: page }
   - { tier: 2, long: 6h,  short: 30m, factor: 6,    action: page }
