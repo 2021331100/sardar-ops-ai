@@ -11,6 +11,10 @@ Each result also gives the environment, workload, steps, what we expected, what 
 
 Each owner adds lines for their own part. The sections below are Milon's: Observe, SLO, impact, R7, R8 and the simulated telemetry.
 
+Other owners' evidence:
+
+- Omi (correlate, attribution, agent guardrails, learn): [evidence/omi.md](evidence/omi.md)
+
 ## Environment
 
 | Item | Value |
