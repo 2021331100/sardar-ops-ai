@@ -25,6 +25,7 @@ def _view() -> dict:
                        "approval_timeout_minutes": cfg.approval_timeout_minutes,
                        "human_change_hold_minutes": cfg.human_change_hold_minutes,
                        "max_identical_plans": cfg.max_identical_plans},
+            "roles": {"approvers": list(cfg.approver_roles), "autonomy": list(cfg.autonomy_roles)},
             "agent_budgets": (load_yaml("agent") or {}).get("budgets", {})}
 
 

@@ -270,6 +270,7 @@ def test_kill_switch_and_autonomy_controls(env):
     assert r.json()["kill_switch"] is False
     r = client.put("/api/controls/autonomy", headers=SRE, json={"level": "L2", "reason": "drill"})
     assert r.json()["level"] == "L2" and r.json()["history"][0]["to"] == "L2"
+    assert set(r.json()["roles"]["approvers"]) == {"platform", "sre"}, "from safety.yaml, for the UI"
 
 
 def test_kill_switch_stops_the_next_step(env):
