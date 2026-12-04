@@ -121,7 +121,7 @@ export default function ImpactTab({ incidentId }: { incidentId: string }) {
               <div className="mt-5 border-t border-border pt-4">
                 <FigureTitle hint="same scale">Load reaching the failing service</FigureTitle>
                 <BarList
-                  labelWidth="w-44"
+                  labelWidth="sm:w-44"
                   rows={[
                     { key: "user", label: "User requests", value: impact.user_visible_requests, tone: "accent" },
                     {

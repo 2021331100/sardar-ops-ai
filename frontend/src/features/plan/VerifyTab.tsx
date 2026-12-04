@@ -214,7 +214,7 @@ function LatestVerification({ record }: { record: VerificationRecord }) {
           <Timestamp value={record.at} /> by {record.actor} · plan <Mono>{record.plan_id}</Mono>
         </span>
       </div>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <Check label="Cause removed" ok={v.cause_removed}>
           {causeNote}
         </Check>
@@ -223,7 +223,7 @@ function LatestVerification({ record }: { record: VerificationRecord }) {
           {record.burn.toFixed(1)}x burn)
         </Check>
       </div>
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <Stat label="SLI before → after" value={<DiffValue before={pct(v.sli_before)} after={pct(v.sli_after)} />} />
         <Stat label="Held" value={v.hold_seconds} unit="s" hint={`${record.windows.length} windows`} />
         <Stat label="Burn rate after" value={record.burn.toFixed(1)} unit="x" deltaTone={v.symptom_resolved ? "good" : "bad"} />

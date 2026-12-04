@@ -242,7 +242,7 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
                 {all.length > 1 && (
                   <Select
                     aria-label="Plan version"
-                    className="w-56"
+                    className="w-44 sm:w-56"
                     value={plan.id}
                     onChange={(e) => setPlanId(e.target.value)}
                     options={[...all].reverse().map((p) => ({
@@ -566,7 +566,7 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
 
 function StepDetail({ action, tools }: { action: PlanAction; tools?: ReactNode }) {
   return (
-    <div className="grid gap-5 py-1 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+    <div className="grid grid-cols-1 gap-5 py-1 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="min-w-0">
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <span className="font-medium text-text">Safety chain, in order</span>

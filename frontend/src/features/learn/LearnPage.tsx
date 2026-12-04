@@ -32,7 +32,7 @@ function ruleText(c: CorrectionRow): string {
 function Latest({ run }: { run: CalibrationRun }) {
   return (
     <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat label="Attribution precision" value={ratio(run.attribution_precision)} hint={frac(run.attribution_precision)} />
         <Stat label="Correct abstention" value={ratio(run.correct_abstention_rate)} hint={frac(run.correct_abstention_rate)} />
         <Stat label="Attribution recall" value={ratio(run.attribution_recall)} hint={frac(run.attribution_recall)} />
@@ -52,7 +52,7 @@ function Latest({ run }: { run: CalibrationRun }) {
             id: "named",
             header: "Named, or why not",
             cell: (c) => (
-              <div className="flex min-w-72 flex-col gap-0.5">
+              <div className="flex min-w-56 flex-col gap-0.5 sm:min-w-72">
                 {c.named?.map((n) => (
                   <span key={n} className="font-mono text-sm whitespace-nowrap">{n}</span>
                 ))}

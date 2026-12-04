@@ -141,7 +141,7 @@ export default function ControlsPage() {
       <Panel color="indigo" icon={Gauge} title="Autonomy" description="The level the agent may act at, unless a step or an incident says otherwise">
         <div className="flex flex-wrap items-end gap-3">
           <KeyValue items={[{ label: "Current global level", value: <AutonomyBadge level={c.level} /> }]} />
-          <Field label="New level" className="w-64">
+          <Field label="New level" className="w-full sm:w-64">
             <Select value={selectedGlobal} onChange={(e) => setGlobalLevel(e.target.value)} options={LEVEL_OPTIONS} />
           </Field>
           <Button
@@ -199,11 +199,11 @@ export default function ControlsPage() {
             ]}
             empty="No incident has its own level. Set one below."
           />
-          <div className="flex flex-wrap items-end gap-3 border-t border-border px-5 py-4">
-            <Field label="Incident" className="w-40">
+          <div className="flex flex-wrap items-end gap-3 border-t border-border px-4 py-4 sm:px-5">
+            <Field label="Incident" className="w-full sm:w-40">
               <Input mono placeholder="INC-0001" value={incidentId} onChange={(e) => setIncidentId(e.target.value.trim())} />
             </Field>
-            <Field label="Level" className="w-56">
+            <Field label="Level" className="w-full sm:w-56">
               <Select value={incidentLevel} onChange={(e) => setIncidentLevel(e.target.value)} options={LEVEL_OPTIONS} />
             </Field>
             <Button

@@ -179,7 +179,7 @@ export default function ApprovalsPage() {
             defaultSort={{ id: "left", dir: "asc" }}
             renderExpanded={(r) =>
               r.action ? (
-                <div className="grid gap-4 py-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                <div className="grid grid-cols-1 gap-4 py-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                   <GuardChain gate={r.action.gate} />
                   <ActionArgs action={r.action} />
                 </div>
@@ -199,7 +199,7 @@ export default function ApprovalsPage() {
         actions={
           <Select
             aria-label="Decision"
-            className="w-44"
+            className="w-36 sm:w-44"
             value={past}
             onChange={(e) => setPast(e.target.value as typeof past)}
             options={[

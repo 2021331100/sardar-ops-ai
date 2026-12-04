@@ -76,7 +76,7 @@ export function SagaPanel({ sagas, action }: { sagas: Saga[]; action?: PlanActio
             <Compensations items={current.compensations} />
           </Banner>
         )}
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
           <div className="flex min-w-0 flex-col gap-5">
             {current.pr && <PullRequestView saga={current} action={action} />}
             <SyncView step={current.steps.find((s) => s.name === "sync")} />

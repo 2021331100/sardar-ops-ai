@@ -21,7 +21,7 @@ const isBlank = (v: ReactNode) => v === null || v === undefined || v === "";
 /** Label on the left, value on the right. Missing values show as an em dash. */
 export function KeyValue({ items, className }: KeyValueProps) {
   return (
-    <dl className={cx("grid grid-cols-[max-content_minmax(0,1fr)] gap-x-8 gap-y-2.5", className)}>
+    <dl className={cx("grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-2.5 sm:gap-x-8", className)}>
       {items.map((item, i) => (
         <div key={i} className="contents">
           <dt className="text-text-2">{item.label}</dt>

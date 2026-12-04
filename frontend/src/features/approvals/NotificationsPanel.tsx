@@ -81,8 +81,8 @@ function NoticeRow({ n, canRead, onRead }: { n: Notice; canRead: boolean; onRead
   const level = LEVEL[n.level] ?? LEVEL.info;
   const unread = !n.read_at;
   return (
-    <li className={cx("grid grid-cols-[120px_minmax(0,1fr)_auto] items-start gap-3 px-4 py-2.5", unread && "bg-surface")}>
-      <div className="flex flex-col items-start gap-1 pt-0.5">
+    <li className={cx("grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5 px-4 py-2.5 sm:grid-cols-[120px_minmax(0,1fr)_auto]", unread && "bg-surface")}>
+      <div className="col-span-2 flex flex-col items-start gap-1 pt-0.5 sm:col-span-1">
         <Badge tone={level.tone} variant={unread ? "soft" : "outline"}>
           {level.label}
         </Badge>

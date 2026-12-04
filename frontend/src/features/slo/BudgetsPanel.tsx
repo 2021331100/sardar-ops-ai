@@ -18,7 +18,7 @@ export function BudgetsPanel() {
         <div className="border-b border-border p-4">
           <FigureTitle hint="of this run's budget, largest first">Budget burned per incident</FigureTitle>
           <BarList
-            labelWidth="w-28"
+            labelWidth="sm:w-28"
             rows={[...rows]
               .filter((r) => (r.share_of_budget ?? 0) > 0)
               .sort((a, b) => (b.share_of_budget ?? 0) - (a.share_of_budget ?? 0))

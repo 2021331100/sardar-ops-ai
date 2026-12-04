@@ -46,16 +46,16 @@ export function Timeline({ items, now, empty, className }: TimelineProps) {
   return (
     <ol className={cx("m-0 list-none p-0", className)}>
       {items.map((item, i) => (
-        <li key={item.id} className="grid grid-cols-[180px_16px_minmax(0,1fr)] gap-x-3">
-          <div className="pt-2 text-sm text-text-2">
+        <li key={item.id} className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-3 sm:grid-cols-[180px_16px_minmax(0,1fr)]">
+          <div className="col-start-2 row-start-1 pt-2 text-sm text-text-2 sm:col-start-auto sm:row-start-auto">
             <Timestamp value={item.ts} now={now} />
           </div>
-          <div className="relative flex justify-center" aria-hidden>
+          <div className="relative col-start-1 row-span-2 row-start-1 flex justify-center sm:col-start-auto sm:row-span-1 sm:row-start-auto" aria-hidden>
             {i < items.length - 1 && <span className="absolute top-4 bottom-0 w-px bg-border" />}
             {i > 0 && <span className="absolute top-0 h-3 w-px bg-border" />}
             <span className={cx("relative mt-2.5 h-2.5 w-2.5 rounded-full ring-2 ring-surface", marker[item.tone ?? "neutral"])} />
           </div>
-          <div className="min-w-0 py-2">
+          <div className="col-start-2 min-w-0 pb-2 sm:col-start-auto sm:py-2">
             <div className="flex flex-wrap items-baseline gap-x-2">
               <span className="font-mono text-sm font-medium text-text">{item.type}</span>
               <span className="text-sm text-text-2">

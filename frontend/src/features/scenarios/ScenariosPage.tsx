@@ -52,7 +52,7 @@ export default function ScenariosPage() {
             incident by itself: only the Observe stage does.
           </p>
         </div>
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           <Field label="Reading">
             <Select
               value={reading}
@@ -92,7 +92,7 @@ export default function ScenariosPage() {
           <div className="lg:col-span-3">
             <FigureTitle hint="most replayed first">Runs per scenario</FigureTitle>
             <BarList
-              labelWidth="w-20"
+              labelWidth="sm:w-48"
               rows={[...runsByScenario.entries()]
                 .sort((a, b) => b[1] - a[1])
                 .slice(0, 8)
@@ -114,7 +114,7 @@ export default function ScenariosPage() {
             columns={[
               { id: "id", header: "ID", mono: true, cell: (s) => s.id, sortValue: (s) => s.id },
               { id: "part", header: "Part", cell: (s) => <Badge tone={s.part === "I" ? "neutral" : "info"}>{s.part}</Badge> },
-              { id: "title", header: "Title", cell: (s) => s.title },
+              { id: "title", header: "Title", cell: (s) => <span className="block min-w-48 max-w-md">{s.title}</span> },
               { id: "req", header: "Requirements", mono: true, cell: (s) => s.requirements.join(", ") || "—" },
               {
                 id: "counts",
@@ -126,7 +126,7 @@ export default function ScenariosPage() {
                       <Meter value={records(s) / maxRecords} label={`${int(records(s))} records`} className="flex-1" />
                       <span className="w-16 text-right font-mono tabular-nums">{int(records(s))}</span>
                     </div>
-                    <span className="text-sm text-text-3">{Object.entries(s.counts).map(([k, v]) => `${k} ${v}`).join(" · ") || "—"}</span>
+                    <span className="max-w-sm text-sm text-text-3">{Object.entries(s.counts).map(([k, v]) => `${k} ${v}`).join(" · ") || "—"}</span>
                   </div>
                 ),
               },
