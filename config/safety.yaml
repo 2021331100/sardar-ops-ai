@@ -1,5 +1,108 @@
-# PLACEHOLDER created by Sagor at H0 from pset_final/starter/config/slo.example.yaml (safety section). Owner: Ebratul.
+# SARDAR OPS AI - safety, ladder and autonomy policy (owner: Ebratul). R4, R5, R11, R12, R15.
+# Read by backend/src/sardar/domain/safety/config.py (parse_safety_config). The domain
+# never reads this file itself; the app layer loads YAML and passes the dict in.
+# Omi's agent reads the tool allowlist and autonomy through policy.allowed_tools() /
+# policy.autonomy_for() (see config/agent.yaml).
+
+version: 1
+
+# --- Guard chain (Chain of Responsibility) --------------------------------------
+# Order matters: the chain stops at the first `refuse`; every `require_approval`
+# is collected. A new guard is a new class in domain/safety/guards.py plus its name
+# here; existing guards do not change.
+guards:
+  - human_recency
+  - emergency
+  - self_heal_ownership
+  - sync_window
+  - idempotency
+  - blast_radius
+  - autonomy
+  - action_budget
+  - approval
+
+# A change by an identified human principal (actor_type=human) to the target object
+# within this many minutes holds any automatic action on that object.
 human_change_hold_minutes: 30
+
+# Commit messages matching this pattern, `is_emergency`, or a change record mark a
+# deliberate emergency mitigation. A fixture's context.declared_emergency_pattern wins.
 emergency_pattern: "^EMERGENCY-"
-self_heal_controllers:
-  - { name: argocd, path: infra/mesh, self_heal: true }
+
+# Default reconcilers, used only when a fixture has no context.controllers; a fixture's
+# list replaces this one (no merge), because it describes the cluster being simulated.
+# `self_heal: true` (Argo CD) or an `interval` without self_heal (Flux) means the
+# controller puts Git's value back over any out-of-band change.
+# Empty on purpose: Part I scenarios other than G declare no reconciler, and a default
+# self-healer here would turn every out-of-band fix in A-H into CONTROLLER_CONFLICT.
+# Shape:  - {name: argocd, app: infra-mesh, path: infra/mesh, self_heal: true, revert_within_seconds: 30}
+#         - {name: flux, kind: Kustomization, path: infra/mesh, interval: 10m}
+controllers: []
+
+# Blast radius, smallest to largest. Up to `max_auto_blast_radius` may run without a
+# human; anything larger needs approval.
+blast_radius_order: [none, single_route, single_pod, single_object, single_service, multi_service, edge_wide]
+max_auto_blast_radius: single_service
+
+# Platform-wide rate limit for executed actions (escalate / ask_operator excluded).
+max_actions_per_hour: 3
+
+approvals:
+  approver_roles: [platform, sre]
+  timeout_minutes: 10
+  on_timeout: escalate          # never auto-approve
+
+# --- Autonomy (R15) --------------------------------------------------------------
+# L0 observe only · L1 propose, every action needs approval · L2 act on actions whose
+# required level is L2 or lower · L3 act on everything the chain allows.
+# Model output can never raise a level; only roles in `autonomy_roles` can.
+autonomy:
+  default: L1
+  autonomy_roles: [platform, sre]
+  kill_switch: false            # true: every incident is L0 before its next step
+  per_action:                   # required level to run without approval
+    retry_with_backoff: L3
+    refresh: L3
+    circuit_break_single_route: L3
+    fall_back: L2
+    open_revert_pr: L1
+    roll_back: L2
+    quarantine: L2
+    escalate: L0
+    ask_operator: L0
+
+# Tool allowlist for the agent (Omi's tool guardrail reads this through policy).
+tools:
+  read: [query_metrics, query_logs, get_trace, list_changes, get_revision]
+  propose: [propose_attribution, propose_plan, ask_operator]
+  write: [open_revert_pr, apply_simulated_action]
+
+# --- Ladder (R4) ------------------------------------------------------------------
+ladder:
+  # Which rungs make sense for each failure mode (Omi's classify.py names).
+  # A rung not listed is skipped, and the plan records why.
+  by_failure_mode:
+    pool_overflow:   [circuit_break, roll_back, quarantine]
+    host_ejection:   [refresh, circuit_break, roll_back, quarantine]
+    deadline:        [circuit_break, roll_back, quarantine]
+    retry_exhausted: [circuit_break, roll_back, quarantine]
+    rate_limited:    [retry_with_backoff, roll_back]
+    upstream_reset:  [retry_with_backoff, refresh, roll_back, quarantine]
+    upstream_error:  [retry_with_backoff, refresh, circuit_break, roll_back, quarantine]
+  default_rungs: [roll_back]
+  # Fallback targets per service, if any exist in this mesh. Empty: fall_back is skipped.
+  fallbacks: {}
+  # Values that disable a connection-pool field; rolling back to one of these is refused
+  # at plan time because the previous revision is broken too.
+  unsafe_values:
+    "connectionPool.tcp.maxConnections": ["0"]
+    "connectionPool.http.http1MaxPendingRequests": ["0"]
+    "connectionPool.http.http2MaxRequests": ["0"]
+
+verification:
+  hold_windows: 2               # consecutive windows inside target before recovery_verified
+  # Symptom resolved = the pooled user-visible error rate over the hold windows burns the budget at most
+  # this fast (1.0 = exactly the objective). 2.0 tolerates sampling noise around a healthy baseline
+  # (0.07% vs a 0.1% objective) and still fails any real fault (flapping ~14%, storm, down).
+  symptom_max_burn: 2.0
+  max_identical_plans: 2        # same plan failing again -> ESCALATED with evidence bundle
