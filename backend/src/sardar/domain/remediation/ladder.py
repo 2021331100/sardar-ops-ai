@@ -1,0 +1,248 @@
+"""Recovery ladder (R4): attribution + impact -> a plan, least to most invasive.
+
+retry_with_backoff -> refresh -> circuit_break (single route) -> fall_back
+-> roll_back (field-level) -> quarantine -> escalate
+
+Which rungs apply depends on the failure mode (config/safety.yaml `ladder.by_failure_mode`).
+A rung that does not apply is listed in `skipped` with the reason, so the plan explains
+itself. Restart and scale are never rungs; `excluded` says why for this failure mode.
+
+Inputs are read duck-typed: Omi's `Attribution` / `Candidate` and Milon's
+`ImpactAssessment` objects, or dicts with the same keys. Nothing here knows a record ID
+or a scenario letter.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from sardar.domain.remediation.model import Action, Autonomy, IdempotencyClass, LadderLevel, Plan
+from sardar.domain.safety.config import SafetyConfig
+
+RUNG_LEVEL = {
+    "retry_with_backoff": LadderLevel.RETRY_WITH_BACKOFF,
+    "refresh": LadderLevel.REFRESH,
+    "circuit_break": LadderLevel.CIRCUIT_BREAK,
+    "fall_back": LadderLevel.FALL_BACK,
+    "roll_back": LadderLevel.ROLL_BACK,
+    "quarantine": LadderLevel.QUARANTINE,
+}
+
+POOL_OVERFLOW = "pool_overflow"
+_NEVER = {
+    POOL_OVERFLOW: (
+        "restart and scale are not on this ladder: restarting payments-side pods drops in-flight requests and "
+        "reopens the same capped pool, and scaling adds more clients to it, so overflow (503 UO) gets worse"
+    ),
+}
+_NEVER_DEFAULT = "restart and scale are not on this ladder: they drop in-flight requests and hide the cause"
+
+
+def _get(obj: Any, key: str, default: Any = None) -> Any:
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+@dataclass(frozen=True)
+class SkippedRung:
+    level: LadderLevel
+    kind: str
+    reason: str
+
+
+@dataclass
+class LadderPlan:
+    plan: Plan
+    skipped: list[SkippedRung] = field(default_factory=list)
+    excluded: list[dict] = field(default_factory=list)
+    basis: dict = field(default_factory=dict)
+
+    def as_dict(self) -> dict:
+        return {
+            "skipped": [{"level": int(s.level), "kind": s.kind, "reason": s.reason} for s in self.skipped],
+            "excluded": self.excluded, "basis": self.basis,
+        }
+
+
+class LadderBuilder:
+    def __init__(self, config: SafetyConfig, required_for: Callable[[str, dict], Autonomy] | None = None) -> None:
+        self.config = config
+        self.required_for = required_for or self._required_from_config
+
+    def _required_from_config(self, kind: str, args: dict) -> Autonomy:
+        keys = ([f"{kind}_{args['scope']}"] if args.get("scope") else []) + [kind]
+        return next((self.config.per_action[k] for k in keys if k in self.config.per_action), Autonomy.L3)
+
+    # --- entry point -----------------------------------------------------------------
+
+    def build(self, attribution: Any, impact: Any, *, plan_id: str, incident_id: str, created_at: datetime,
+              created_by: str = "rules", previous_attempts: list[dict] | tuple = (),
+              next_action_id: Callable[[], str] | None = None) -> LadderPlan:
+        counter = iter(range(1, 100))
+        new_id = next_action_id or (lambda: f"{plan_id}-A{next(counter)}")
+        verdict = _get(attribution, "verdict")
+        cause = _get(attribution, "cause")
+        mode = _get(attribution, "failure_mode")
+        service = _get(impact, "service") or _service_of(cause)
+        basis = {"verdict": verdict, "failure_mode": mode, "intent": _get(attribution, "intent"),
+                 "cause": _get(cause, "object_ref"), "service": service, "scope": _get(impact, "scope")}
+        result = LadderPlan(Plan(plan_id, incident_id, [], created_by, None, created_at), basis=basis)
+        result.excluded.append({"kinds": ["restart", "scale"], "reason": _NEVER.get(mode, _NEVER_DEFAULT)})
+
+        if verdict != "attributed" or cause is None:
+            why = {"declined": "cause declined: no automatic change without an attributed cause",
+                   "needs_choice": "several candidates fit: an operator has to choose one"}.get(
+                str(verdict), "no attributed cause")
+            if verdict == "needs_choice":
+                result.plan.actions.append(self._ask_operator(new_id(), plan_id, attribution, why))
+            result.plan.actions.append(self._escalate(new_id(), plan_id, why, attribution))
+            for kind, level in RUNG_LEVEL.items():
+                result.skipped.append(SkippedRung(level, kind, why))
+            return result
+
+        rungs = self.config.rungs_by_failure_mode.get(str(mode), self.config.default_rungs)
+        for kind, level in RUNG_LEVEL.items():
+            if kind not in rungs:
+                result.skipped.append(SkippedRung(level, kind, f"does not address failure mode {mode or 'unknown'}"))
+                continue
+            built = getattr(self, f"_{kind}")(new_id, plan_id, cause, impact, service, previous_attempts)
+            if isinstance(built, str):
+                result.skipped.append(SkippedRung(level, kind, built))
+            else:
+                result.plan.actions.append(built)
+
+        reason = ("every rung above was skipped" if not result.plan.actions
+                  else "if the steps above do not verify, a human takes over with the evidence bundle")
+        result.plan.actions.append(self._escalate(new_id(), plan_id, reason, attribution))
+        return result
+
+    # --- rungs -------------------------------------------------------------------------
+
+    def _action(self, action_id: str, plan_id: str, kind: str, level: LadderLevel, target: str, args: dict, *,
+                idempotency: IdempotencyClass, reversible: bool, note: str, blast: str, undo: dict | None) -> Action:
+        return Action(
+            id=action_id, plan_id=plan_id, ladder_level=level, kind=kind, target=target, args=args,
+            idempotency_class=idempotency, reversible=reversible, reversibility_note=note, blast_radius=blast,
+            required_autonomy=self.required_for(kind, args), requires_approval=False,
+            approval_state="not_required", gate=[], undo=undo,
+        )
+
+    def _retry_with_backoff(self, new_id, plan_id, cause, impact, service, attempts) -> Action | str:
+        route = _worst_route(impact)
+        if not route:
+            return "no affected route known to tune retries on"
+        args = {"service": service, "route": route, "attempts": 2, "backoff": "exponential", "base_ms": 100}
+        return self._action(new_id(), plan_id, "retry_with_backoff", LadderLevel.RETRY_WITH_BACKOFF, f"route:{route}", args,
+                            idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="single_route",
+                            note="sets the route's retry policy; undo restores the previous policy",
+                            undo={"kind": "retry_with_backoff", "route": route, "restore": "previous"})
+
+    def _refresh(self, new_id, plan_id, cause, impact, service, attempts) -> Action | str:
+        if not service:
+            return "no service known to refresh"
+        args = {"service": service, "what": "endpoints"}
+        return self._action(new_id(), plan_id, "refresh", LadderLevel.REFRESH, f"service:{service}", args,
+                            idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="single_service",
+                            note="re-reads endpoints and config from the control plane; nothing to undo", undo=None)
+
+    def _circuit_break(self, new_id, plan_id, cause, impact, service, attempts) -> Action | str:
+        route = _worst_route(impact)
+        if not route:
+            return "no affected route known; a service-wide breaker is too wide for this rung"
+        args = {"service": service, "route": route, "scope": "single_route"}
+        return self._action(new_id(), plan_id, "circuit_break", LadderLevel.CIRCUIT_BREAK, f"route:{route}", args,
+                            idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="single_route",
+                            note=f"fails {route} fast instead of queueing behind the pool; undo removes the breaker",
+                            undo={"kind": "remove_circuit_break", "route": route})
+
+    def _fall_back(self, new_id, plan_id, cause, impact, service, attempts) -> Action | str:
+        to = self.config.fallbacks.get(service or "")
+        if not to:
+            return f"no fallback configured for {service or 'this service'}"
+        args = {"service": service, "fallback": to}
+        return self._action(new_id(), plan_id, "fall_back", LadderLevel.FALL_BACK, f"service:{service}", args,
+                            idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="single_service",
+                            note=f"routes {service} reads to {to}; undo routes them back",
+                            undo={"kind": "fall_back", "service": service, "fallback": None})
+
+    def _roll_back(self, new_id, plan_id, cause, impact, service, attempts) -> Action | str:
+        ref, fld = _get(cause, "object_ref"), _get(cause, "field")
+        previous, current = _get(cause, "previous"), _get(cause, "current")
+        if not ref or not fld:
+            return "the attributed cause is not a config field"
+        if previous is None:
+            return f"no previous value recorded for {fld}; nothing to roll back to"
+        unsafe = self._unsafe(fld, previous)
+        if unsafe:
+            return unsafe
+        for attempt in attempts:
+            if _get(attempt, "action") == "roll_back" and _get(attempt, "target") == ref \
+                    and str(_get(attempt, "applied_value")) == str(previous):
+                note = _get(attempt, "note")
+                return (f"rolling {fld} back to {previous} was already tried at {_get(attempt, 'at')}"
+                        f"{': ' + note if note else ''}; the same step is not repeated")
+        args = {"object_ref": ref, "field": fld, "from_value": current, "to_value": previous,
+                "change_event_id": _get(cause, "change_event_id"), "via": "apply"}
+        return self._action(
+            new_id(), plan_id, "roll_back", LadderLevel.ROLL_BACK, ref, args,
+            idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="single_service",
+            note=(f"field-level: sets {fld} back to {previous}; undo sets {current} again; "
+                  f"other fields changed by the same commit stay as they are"),
+            undo={"kind": "roll_back", "object_ref": ref, "field": fld, "to_value": current},
+        )
+
+    def _quarantine(self, new_id, plan_id, cause, impact, service, attempts) -> Action | str:
+        scope = _get(impact, "scope")
+        pods = list(_get(impact, "affected_pods") or ())
+        if scope not in ("subset", "replica") or not pods:
+            return f"impact scope is {scope or 'unknown'}: there is no single pod or subset to isolate"
+        pod = pods[0]
+        args = {"service": service, "pod": pod, "scope": scope}
+        return self._action(new_id(), plan_id, "quarantine", LadderLevel.QUARANTINE, f"pod:{pod}", args,
+                            idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="single_pod",
+                            note="takes the pod out of load balancing by label; undo puts it back",
+                            undo={"kind": "unquarantine", "pod": pod})
+
+    def _escalate(self, action_id: str, plan_id: str, reason: str, attribution: Any) -> Action:
+        args = {"reason": reason, "missing_evidence": list(_get(attribution, "missing_evidence") or [])}
+        return self._action(action_id, plan_id, "escalate", LadderLevel.ESCALATE, "incident", args,
+                            idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="none",
+                            note="hands the incident to a human with the evidence bundle; resume returns it to planning",
+                            undo=None)
+
+    def _ask_operator(self, action_id: str, plan_id: str, attribution: Any, reason: str) -> Action:
+        options = [_get(c, "object_ref") for c in (_get(attribution, "candidates") or [])]
+        args = {"question": reason, "options": [o for o in options if o]}
+        return self._action(action_id, plan_id, "ask_operator", LadderLevel.ESCALATE, "incident", args,
+                            idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="none",
+                            note="asks the operator to choose; changes nothing", undo=None)
+
+    def _unsafe(self, fld: str, value: str) -> str | None:
+        for suffix, bad in self.config.unsafe_values.items():
+            if fld.endswith(suffix) and str(value) in bad:
+                return (f"the previous revision is broken too: {fld}={value} disables the pool, "
+                        f"so rolling back would not recover")
+        return None
+
+
+def _worst_route(impact: Any) -> str | None:
+    routes = list(_get(impact, "affected_routes") or ())
+    if not routes:
+        return None
+    worst = max(routes, key=lambda r: (_get(r, "bad", 0) or 0, _get(r, "total", 0) or 0))
+    return _get(worst, "route")
+
+
+def _service_of(cause: Any) -> str | None:
+    ref = _get(cause, "object_ref") or ""
+    return ref.partition("/")[2] or None
+
+
+def build_plan(attribution: Any, impact: Any, config: SafetyConfig, **kw: Any) -> LadderPlan:
+    required_for = kw.pop("required_for", None)
+    return LadderBuilder(config, required_for).build(attribution, impact, **kw)
