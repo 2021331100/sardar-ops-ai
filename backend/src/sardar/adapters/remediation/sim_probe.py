@@ -9,18 +9,26 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from sardar.adapters.ingest.fixture_loader import FixtureError, FixtureLoader
 from sardar.adapters.metrics.sim_telemetry import ClusterSnapshot, SimTelemetry, parse_sim_settings
-from sardar.adapters.remediation.fixture_feed import from_change_event
+from sardar.adapters.remediation.fixture_feed import FixtureSets, advanced_file, from_change_event
 from sardar.adapters.remediation.storm import storm_attempts
 from sardar.domain.remediation.ports import RunInfo
 
 
 class SimTelemetryProbe:
-    def __init__(self, fixtures_root: str | Path, slo_raw: dict | None = None) -> None:
-        self.loader = FixtureLoader(fixtures_root)
+    """Reads the fixture set the run was replayed from (its seed's set, else the shipped one)."""
+
+    def __init__(self, fixtures: str | Path | FixtureSets, slo_raw: dict | None = None) -> None:
+        self.sets = fixtures if isinstance(fixtures, FixtureSets) else FixtureSets(fixtures)
         self.slo = slo_raw or {}
-        self.telemetry = SimTelemetry(self.loader.load, parse_sim_settings(self.slo.get("simulation")))
+        self._telemetry: dict[Path, SimTelemetry] = {}
+
+    def telemetry(self, run: RunInfo) -> SimTelemetry:
+        root = self.sets.root(run)
+        if root not in self._telemetry:
+            self._telemetry[root] = SimTelemetry(self.sets.loader(run).load,
+                                                 parse_sim_settings(self.slo.get("simulation")))
+        return self._telemetry[root]
 
     def objective(self, service: str) -> float:
         services = self.slo.get("services") or {}
@@ -29,7 +37,7 @@ class SimTelemetryProbe:
 
     def window(self, run: RunInfo, cluster: Any, index: int, applied_at: datetime | None,
                out_of_band: bool, load_shed: bool, fields: list[tuple[str, str, str]] | None = None) -> dict:
-        if self._advanced_file(run.scenario):
+        if advanced_file(self.sets.loader(run), run.scenario):
             return self._counter_window(run, cluster, index, out_of_band, fields or [], load_shed)
         length = run.window_end - run.window_start
         values = cluster.values()
@@ -37,8 +45,9 @@ class SimTelemetryProbe:
         state = ClusterSnapshot(values=values, now=run.window_end + length * (index - 1), applied_at=applied_at,
                                 applied_out_of_band=out_of_band, controller=controller, load_shed=load_shed,
                                 window_index=index)
-        rows = self.telemetry.next_window(run, state)
-        w = self.telemetry.last
+        telemetry = self.telemetry(run)
+        rows = telemetry.next_window(run, state)
+        w = telemetry.last
         return {"index": index, "mode": w.mode, "reason": w.reason, "start": w.start, "end": w.end,
                 "seconds": int((w.end - w.start).total_seconds()), "error_rate_before": w.error_rate_before,
                 "error_rate_after": w.error_rate_after, "revert_at": w.revert_at, "observations": len(rows)}
@@ -50,20 +59,14 @@ class SimTelemetryProbe:
         return next((a for a in storm_attempts(data, changes, run.sim_now)
                      if a["symptom_resolved"] is False and _matches(a, fields)), None)
 
-    def _advanced_file(self, scenario: str) -> str | None:
-        try:
-            infos = self.loader.list_scenarios()
-        except FixtureError:
-            return None
-        info = next((i for i in infos if i.id == scenario), None)
-        return info.file if info is not None and info.part != "I" else None
 
     def _counter_window(self, run: RunInfo, cluster: Any, index: int, out_of_band: bool,
                         fields: list[tuple[str, str, str]], load_shed: bool = False) -> dict:
         """Stand-in until sim telemetry covers Part II runs: the run's own counters give the error rate
         before the change (baseline) and during the incident; the window shows the baseline only when
         every reverted field holds its restored value and no reconciler fights an out-of-band write."""
-        data = self.loader.load_advanced(self._advanced_file(run.scenario))
+        loader = self.sets.loader(run)
+        data = loader.load_advanced(advanced_file(loader, run.scenario))
         total, bad = _destination_minutes(data.get("counters") or [])
         n = len(total)
         cut = max(1, int(n * 0.6))

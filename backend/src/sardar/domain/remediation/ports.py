@@ -21,6 +21,7 @@ class RunInfo:
     window_start: datetime
     window_end: datetime
     sim_now: datetime
+    seed: int | None = None    # the fixture set the run was replayed from (None: the shipped set)
 
 
 @dataclass(frozen=True)

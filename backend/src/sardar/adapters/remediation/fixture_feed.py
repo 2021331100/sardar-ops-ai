@@ -8,6 +8,7 @@ ChangeEventSource lands on main, `changes` can come from it instead (same type).
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -93,26 +94,55 @@ def from_change_event(run_id: str, n: int, ev: dict) -> ChangeEvent:
     return _event(run_id, **common, author=ev.get("initiated_by") or ev.get("controller"), message=ev.get("event"))
 
 
-class FixtureSafetyFeed:
-    def __init__(self, root: str | Path) -> None:
-        self.loader = FixtureLoader(root)
+class FixtureSets:
+    """The fixture set a run was replayed from: the shipped set, or the one generated for the run's seed.
 
-    def _advanced_file(self, scenario: str) -> str | None:
-        for info in self.loader.list_scenarios():
-            if info.id == scenario and info.part != "I":
-                return info.file
+    `seed_root(seed)` is Milon's replay.fixtures_root for that seed. Without it (tests, a single fixture
+    directory) every run reads `default`. Loaders are cached per directory.
+    """
+
+    def __init__(self, default: str | Path, seed_root: Callable[[int], Path] | None = None) -> None:
+        self.default = Path(default)
+        self.seed_root = seed_root
+        self._loaders: dict[Path, FixtureLoader] = {}
+
+    def root(self, run: RunInfo) -> Path:
+        if run.seed is None or self.seed_root is None:
+            return self.default
+        return Path(self.seed_root(int(run.seed)))
+
+    def loader(self, run: RunInfo) -> FixtureLoader:
+        root = self.root(run)
+        if root not in self._loaders:
+            self._loaders[root] = FixtureLoader(root)
+        return self._loaders[root]
+
+
+def advanced_file(loader: FixtureLoader, scenario: str) -> str | None:
+    """The Part II file of a scenario, or None for a Part I scenario (or no index)."""
+    try:
+        infos = loader.list_scenarios()
+    except FixtureError:
         return None
+    info = next((i for i in infos if i.id == scenario), None)
+    return info.file if info is not None and info.part != "I" else None
+
+
+class FixtureSafetyFeed:
+    def __init__(self, fixtures: str | Path | FixtureSets) -> None:
+        self.sets = fixtures if isinstance(fixtures, FixtureSets) else FixtureSets(fixtures)
 
     def snapshot(self, run: RunInfo) -> SafetySnapshot:
-        advanced = self._advanced_file(run.scenario)
+        loader = self.sets.loader(run)
+        advanced = advanced_file(loader, run.scenario)
         try:
             if advanced:
-                data = self.loader.load_advanced(advanced)
+                data = loader.load_advanced(advanced)
                 context = data.get("context") or {}
                 changes = [from_change_event(run.id, i, e)
                            for i, e in enumerate(data.get("change_events") or [], start=1)]
             else:
-                loaded = self.loader.load(run.scenario, run.reading)
+                loaded = loader.load(run.scenario, run.reading)
                 context = loaded.context
                 changes = [from_revision(run.id, r) for r in loaded.config_revisions]
         except FixtureError as exc:
@@ -132,7 +162,8 @@ class FixtureSafetyFeed:
 
 def run_info(run: Any) -> RunInfo:
     """A ScenarioRun (Milon's RunCatalog, the pipeline context) as the subset remediation keeps."""
-    return RunInfo(run.id, run.scenario, run.reading, run.window_start, run.window_end, run.sim_now)
+    return RunInfo(run.id, run.scenario, run.reading, run.window_start, run.window_end, run.sim_now,
+                   getattr(run, "seed", None))
 
 
 class FixtureRunLookup:

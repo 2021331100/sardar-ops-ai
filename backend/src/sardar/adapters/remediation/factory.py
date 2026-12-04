@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sardar.adapters.remediation.fixture_feed import FixtureRunLookup, FixtureSafetyFeed
+from sardar.adapters.remediation.fixture_feed import FixtureRunLookup, FixtureSafetyFeed, FixtureSets
 from sardar.adapters.remediation.git_pr import GitPrAdapter
 from sardar.adapters.remediation.gitops_controller_sim import GitOpsControllerSim
 from sardar.adapters.remediation.sim_probe import SimTelemetryProbe
@@ -37,13 +37,16 @@ def fixtures_root(configured: Path, repo_root: Path) -> Path:
 
 def build(*, db_path: str | Path, fixtures: str | Path, safety_raw: dict, slo_raw: dict, command: Any, store: Any,
           clock: Any, runs: FixtureRunLookup | None = None, mode: Callable[[], str] | None = None,
-          trace: Callable[..., Any] | None = None) -> Services:
+          trace: Callable[..., Any] | None = None, seed_root: Callable[[int], Path] | None = None) -> Services:
+    """`fixtures` is the shipped set; `seed_root(seed)` gives the set a seeded replay was made from, so the
+    plan's change history and verify's windows come from the same data the run was ingested from."""
     config = parse_safety_config(safety_raw)
+    sets = FixtureSets(fixtures, seed_root)
     runs = runs or FixtureRunLookup(db_path)
     git = GitPrAdapter(db_path)
     remediation = RemediationService(
-        command=command, store=store, repo=SqliteRemediationRepo(db_path), feed=FixtureSafetyFeed(fixtures),
+        command=command, store=store, repo=SqliteRemediationRepo(db_path), feed=FixtureSafetyFeed(sets),
         runs=runs, clusters=SimulatedClusterFactory(db_path), config=config, clock=clock,
         git=git, sync=GitOpsControllerSim(db_path, git), mode=mode, trace=trace,
     )
-    return Services(remediation, VerifyService(remediation, SimTelemetryProbe(fixtures, slo_raw)), runs)
+    return Services(remediation, VerifyService(remediation, SimTelemetryProbe(sets, slo_raw)), runs)
