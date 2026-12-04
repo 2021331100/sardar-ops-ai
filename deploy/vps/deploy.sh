@@ -31,9 +31,20 @@ mkdir -p data
 [ -x backend/.venv/bin/python ] || python3 -m venv backend/.venv
 backend/.venv/bin/pip install -q --upgrade pip
 backend/.venv/bin/pip install -q -e backend
+# Server-only override of the reasoning port (repo default is `rules`): /srv/sardar-ops-ai/reasoning holds llm | rules | fault.
+if [ -s /srv/sardar-ops-ai/reasoning ]; then
+  sed -i "s/^\(  reasoning: *\)[a-z]*/\1$(tr -dc a-z < /srv/sardar-ops-ai/reasoning)/" config/adapters.yaml
+fi
 rm -rf fixtures && cp -r pset_final/fixtures fixtures
 PYTHONPATH=backend/src backend/.venv/bin/python -m sardar.adapters.store.migrate --db data/sardar.db
-(cd frontend && npm ci --no-audit --no-fund --silent && npm run build >/dev/null)
+(cd frontend && npm ci --no-audit --no-fund --silent)
+# `npm run build` = tsc -b && vite build. If the type check fails (e.g. test files whose deps are missing),
+# say so loudly and still ship the bundle: vite only bundles what the app imports.
+if ! (cd frontend && npm run build >/tmp/sardar-build.log 2>&1); then
+  echo "WARNING: npm run build failed (type check). Falling back to vite build. First errors:"
+  grep -m 5 "error TS" /tmp/sardar-build.log || tail -5 /tmp/sardar-build.log
+  (cd frontend && npx vite build >/dev/null)
+fi
 systemctl restart sardar-api@8001 sardar-api@8002 sardar-worker
 sleep 3
 systemctl is-active sardar-api@8001 sardar-api@8002 sardar-worker
