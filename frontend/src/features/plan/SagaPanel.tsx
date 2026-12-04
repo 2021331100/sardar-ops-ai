@@ -173,10 +173,10 @@ function Stepper({ steps, checks }: { steps: SagaStep[]; checks: CiCheck[] }) {
                 )}
               </div>
               <div className="mt-2 text-sm font-medium text-text">{STEP_LABEL[s.name] ?? s.name}</div>
-              <div className={cx("text-xs font-medium uppercase tracking-wide", st.text)}>{st.label}</div>
+              <div className={cx("text-sm font-medium uppercase tracking-wide", st.text)}>{st.label}</div>
               {summary && <div className="mt-0.5 break-words text-sm text-text-2">{summary}</div>}
               {s.at && (
-                <div className="mt-0.5 text-xs text-text-3">
+                <div className="mt-0.5 text-sm text-text-3">
                   <Timestamp value={s.at} />
                 </div>
               )}
@@ -406,7 +406,7 @@ function GitLog({ commits, saga, action }: { commits: GitCommit[]; saga: Saga; a
                 {keep && <Badge tone="sev2">kept{keep.change_record ? ` ${keep.change_record}` : ""}</Badge>}
                 {revertCommit && <Badge tone="sev3">compensation</Badge>}
               </div>
-              <div className="text-xs text-text-3">
+              <div className="text-sm text-text-3">
                 {c.author.split("@")[0]} · <Timestamp value={c.date} />
               </div>
             </div>
