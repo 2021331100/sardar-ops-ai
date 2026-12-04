@@ -191,7 +191,8 @@ def _dependency_lines(logs: list[LogLine], callee: str | None) -> list[str]:
             continue
         if line.attrs.get("response_flags") is not None:
             continue
-        system = line.attrs.get("db.system") or line.attrs.get("peer.service")
+        system = next((line.attrs[k] for k in ("db.system", "db_system", "peer.service", "peer_service")
+                       if line.attrs.get(k)), None)  # Loki writes label dots as underscores
         on = f" ({system})" if system else ""
         out.append(f"{callee}'s own log {line.id} names an upstream dependency{on}: {line.message.strip()[:160]}")
     return out[:3]

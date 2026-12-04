@@ -34,9 +34,10 @@ def attribution_ports(services: Any) -> dict[str, Any]:
     agent_cfg = load_yaml("agent")
     choice = str(load_yaml("adapters").get("ports", {}).get("reasoning", "rules"))
     metrics_cls = _optional(METRICS_QUERY)
+    logs, traces = live_evidence(repo)
     return {
-        "logs": repo.logs,
-        "traces": repo.traces,
+        "logs": logs,
+        "traces": traces,
         "changes": repo.changes(),
         "metrics": metrics_cls(services.store.db_path) if metrics_cls is not None else None,
         "config": agent_cfg.get("attribution", {}),
@@ -50,6 +51,21 @@ def attribution_ports(services: Any) -> dict[str, Any]:
         "allowed_actions": allowed_plan_actions(agent_cfg),
         "prior_proposals": lambda incident_id: prior_proposals(services.store, incident_id),
     }
+
+
+def live_evidence(repo: EvidenceRepo) -> tuple[Any, Any]:
+    """Logs and traces from config/adapters.yaml: the evidence store, or Loki / Tempo in front of it."""
+    ports = load_yaml("adapters").get("ports", {}) or {}
+    logs, traces = repo.logs, repo.traces
+    if ports.get("logs") == "loki":
+        from sardar.adapters.logs.loki import LokiLogQuery
+
+        logs = LokiLogQuery(fallback=repo.logs)
+    if ports.get("traces") == "tempo":
+        from sardar.adapters.traces.tempo import TempoTraceQuery
+
+        traces = TempoTraceQuery(fallback=repo.traces)
+    return logs, traces
 
 
 def allowed_plan_actions(agent_cfg: dict) -> list[str]:
@@ -117,5 +133,5 @@ def takeover_reason(store: Any, incident_id: str) -> str | None:
 
 
 def correlation_ports(services: Any) -> dict[str, Any]:
-    repo = EvidenceRepo(services.store.db_path)
-    return {"logs": repo.logs, "traces": repo.traces}
+    logs, traces = live_evidence(EvidenceRepo(services.store.db_path))
+    return {"logs": logs, "traces": traces}
