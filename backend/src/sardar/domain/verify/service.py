@@ -30,10 +30,20 @@ def _applied(service: RemediationService, incident_id: str) -> list[dict]:
 
 def cause_check(cluster: Any, applied: list[dict]) -> tuple[bool, str]:
     rollbacks = [r for r in applied if r.get("kind") in ("roll_back", "open_revert_pr")]
-    if not rollbacks:
+    # Load shedding answers a cause that an earlier revert already removed: check that field instead.
+    removed_earlier = [(r.get("args") or {}).get("cause") or {} for r in applied if r.get("kind") == "load_shed"]
+    removed_earlier = [c for c in removed_earlier if c.get("object_ref") and c.get("field")]
+    if not rollbacks and not removed_earlier:
         return False, "no executed step restores the changed field; the cause is still in place"
     notes = []
     ok = True
+    for c in removed_earlier:
+        live = cluster.current(c["object_ref"], c["field"])
+        good = str(live) == str(c.get("restored_value")) and str(live) != str(c.get("bad_value"))
+        ok = ok and good
+        by = f" by {c['reverted_by']}" if c.get("reverted_by") else ""
+        notes.append(f"{c['object_ref']} {c['field']} is {live} "
+                     f"({'removed earlier' + by if good else 'still at the bad value ' + str(c.get('bad_value'))})")
     for r in rollbacks:
         args = r.get("args") or {}
         fields = args.get("fields") or [{"field": args.get("field"), "from_value": args.get("from_value"),
@@ -81,6 +91,9 @@ class VerifyService:
         restored = [((r.get("args") or {}).get("object_ref"), f["field"], f["to_value"])
                     for r in applied if r.get("kind") in ("roll_back", "open_revert_pr")
                     for f in ((r.get("args") or {}).get("fields") or [])]
+        restored += [(c.get("object_ref"), c.get("field"), c.get("restored_value"))
+                     for r in applied if r.get("kind") == "load_shed"
+                     for c in [(r.get("args") or {}).get("cause") or {}] if c.get("field")]
         windows = [self.probe.window(snapshot.run, cluster, i, snapshot.run.sim_now, out_of_band, load_shed,
                                      fields=restored)
                    for i in range(1, max(1, config.hold_windows) + 1)]

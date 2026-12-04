@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from sardar.adapters.ingest.fixture_loader import FixtureError, FixtureLoader, to_utc
+from sardar.adapters.remediation.storm import storm_attempts
 from sardar.domain.errors import NotFound
 from sardar.domain.remediation.ports import RunInfo, SafetySnapshot
 from sardar.domain.types import ChangeEvent
@@ -117,11 +118,15 @@ class FixtureSafetyFeed:
         except FixtureError as exc:
             raise NotFound(f"Fixture for run {run.id} not found", detail=str(exc)) from exc
         attempt = context.get("remediation_attempt")
+        attempts = [attempt] if isinstance(attempt, dict) else []
+        if advanced:
+            # A revert the fixture already shows, and whether the symptom outlived it (metastable storm).
+            attempts += storm_attempts(data, changes, run.sim_now)
         return SafetySnapshot(
             run=run, changes=tuple(changes), controllers=tuple(context.get("controllers") or ()),
             sync_windows=tuple(context.get("sync_windows") or ()),
             emergency_pattern=context.get("declared_emergency_pattern"),
-            remediation_attempts=(attempt,) if isinstance(attempt, dict) else (), context=context,
+            remediation_attempts=tuple(attempts), context=context,
         )
 
 

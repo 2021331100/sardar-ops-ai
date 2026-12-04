@@ -750,13 +750,22 @@ class RemediationService:
                        detail=f"no plan of {incident_id} has action {action_id!r}")
 
     def _executed_attempts(self, incident_id: str) -> list[dict]:
+        """Reverts already applied in this incident, with what the last failed verification said about them:
+        "cause removed, symptom persists" makes the next plan shed load instead of reverting again."""
+        failed = None
+        if hasattr(self.store, "history"):
+            failed = next((e.payload.get("verification") or {} for e in reversed(self.store.history(incident_id))
+                           if e.type == E.VERIFICATION_FAILED), None)
+        storm = bool(failed) and failed.get("cause_removed") is True and failed.get("symptom_resolved") is False
         out = []
         for k in self.repo.keys_for(incident_id):
             r = k.result or {}
             if k.state == "done" and r.get("outcome") == "applied" and r.get("kind") in ROLLBACK_KINDS:
                 out.append({"action": "roll_back", "target": r.get("target"),
                             "applied_value": (r.get("args") or {}).get("to_value"), "at": r.get("at"),
-                            "note": "applied earlier in this incident and did not verify"})
+                            "note": (f"applied earlier in this incident: {failed.get('note')}" if storm
+                                     else "applied earlier in this incident and did not verify"),
+                            **({"cause_removed": True, "symptom_resolved": False} if storm else {})})
         return out
 
     def _last_event_id(self, incident_id: str) -> str | None:
@@ -787,7 +796,8 @@ def _primary(plan: Plan, mode: str = "simulated") -> Action | None:
     """The step that removes the cause, else the lowest rung. With remediation: git_pr the revert goes
     through Git (open_revert_pr); with simulated it is applied to the cluster (roll_back), which the
     safety chain refuses when a self-healing controller owns the object (scenario G)."""
-    preferred = ("open_revert_pr", "roll_back") if mode == "git_pr" else ("roll_back",)
+    # A metastable storm (cause removed, symptom persists) is answered by shedding load, never the revert again.
+    preferred = ("load_shed", "open_revert_pr", "roll_back") if mode == "git_pr" else ("load_shed", "roll_back")
     for kind in preferred:
         found = next((a for a in plan.actions if a.kind == kind), None)
         if found is not None:

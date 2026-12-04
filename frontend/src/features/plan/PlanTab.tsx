@@ -261,6 +261,13 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
             />
           </Panel>
 
+          {plan.ladder?.basis?.state === "cause_removed_symptom_persists" && (
+            <Banner tone="warning" title="Cause removed, symptom persists">
+              {String(plan.ladder.basis.state_note ?? "")}. The same revert is not offered again; a held load-shedding
+              step lets the upstream drain instead of looping.
+            </Banner>
+          )}
+
           <ErrorBanner
             title={refusal ? `Refused: ${refusal.code}` : ""}
             info={refusal}
