@@ -12,14 +12,14 @@ Standard library only: data comes in through ``ObserveSource`` (an adapter imple
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Protocol
 
 from sardar.domain.codec import from_dict, to_jsonable
 from sardar.domain.events import EventType
 from sardar.domain.impact.assess import ImpactSpec, assess_impact, parse_impact_spec
-from sardar.domain.ports import IncidentCommand
+from sardar.domain.pipeline import stage_event
 from sardar.domain.slo.config import SloConfig, parse_slo_config
 from sardar.domain.slo.counters import CounterSeries, Timeline
 from sardar.domain.slo.evaluate import SloEvaluation, evaluate_requests
@@ -85,6 +85,7 @@ def observe_window(source: ObserveSource, run_id: str, start: datetime, end: dat
     return out
 
 
+_SEV_RANK = {Severity.SEV_1.value: 0, Severity.SEV_2.value: 1, Severity.SEV_3.value: 2}
 _LONG_PRIORITY = {"availability": 0, "latency": 1, "merchant": 2, "no_data": 3}
 
 
@@ -166,64 +167,72 @@ class CollectStage:
 
 
 class ObserveStage:
+    """Measures the run and fills ``ctx.anomaly``, ``ctx.sli`` and ``ctx.impact``.
+
+    Following the runner contract (domain/pipeline.py), the stage never writes incident
+    events: it returns ``indicator_computed`` and ``severity_changed`` in
+    ``StageResult.events`` and the runner opens the incident (dedup by signature) and
+    records them. When several anomalies are found, the most severe one opens the incident
+    and the others travel in ``anomaly.detail["related"]`` with their own signatures.
+    """
+
     name = "observe"
 
-    def __init__(self, source: ObserveSource, config: Callable[[], ObserveConfig],
-                 incidents: IncidentCommand | None = None, actor: str = AGENT) -> None:
+    def __init__(self, source: ObserveSource, config: Callable[[], ObserveConfig], actor: str = AGENT) -> None:
         self.source = source
         self.config = config
-        self.incidents = incidents
         self.actor = actor
 
     @classmethod
     def from_services(cls, services: Any) -> ObserveStage:
         config = getattr(services.run_catalog, "observe_config", None) or _no_config
-        return cls(_source_of(services), config, services.command)
+        return cls(_source_of(services), config)
 
-    def _open(self, anomaly: Anomaly, indicator: dict[str, Any] | None,
-              severity: tuple[str, str], impact: Impact | None):
-        if self.incidents is None:
-            return None
-        inc = self.incidents.open(anomaly, self.actor)
-        if indicator is not None:
-            self.incidents.record(inc.id, EventType.INDICATOR_COMPUTED, self.actor, "agent", indicator)
-        to, reason = severity
-        payload: dict[str, Any] = {"from": inc.severity.value, "to": to, "reason": reason}
+    def _event(self, type_: str, payload: dict[str, Any]):
+        return stage_event(type_, payload, actor=self.actor, role="agent")
+
+    def _severity_event(self, ctx: PipelineContext, to: str, reason: str, impact: Impact | None):
+        before = ctx.incident.severity.value if ctx.incident is not None else Severity.UNATTRIBUTED.value
+        payload: dict[str, Any] = {"from": before, "to": to, "reason": reason}
         if impact is not None:
             payload["impact"] = to_jsonable(impact)
-        self.incidents.record(inc.id, EventType.SEVERITY_CHANGED, self.actor, "agent", payload)
-        return self.incidents.get(inc.id)
+        return self._event(EventType.SEVERITY_CHANGED, payload)
 
     def run(self, ctx: PipelineContext) -> StageResult:
         run = ctx.run
         cfg = self.config()
         facts = self.source.run_facts(run.id) or {}
         window = observe_window(self.source, run.id, run.window_start, run.window_end, run.sim_now, cfg, facts)
-        anomalous = [o for o in window if o.anomaly is not None]
+        anomalous = [o for o in window if o.anomaly is not None and o.impact is not None]
         if anomalous:
-            sev_rank = {Severity.SEV_1: 0, Severity.SEV_2: 1, Severity.SEV_3: 2}
-            top = min(anomalous, key=lambda o: sev_rank.get(o.impact.severity, 3))
-            ctx.anomaly, ctx.sli, ctx.impact = top.anomaly, top.sli, top.impact
-            for o in anomalous:
-                indicator = {"sli": to_jsonable(o.sli), "config_version": o.sli.config_version,
-                             "metric_sli": to_jsonable(o.metric_sli) if o.metric_sli else None,
-                             "paths_agree": o.evaluation.paths_agree, "warnings": list(o.evaluation.warnings)}
-                inc = self._open(o.anomaly, indicator, (o.impact.severity.value, o.impact.severity_reason), o.impact)
-                if o is top and inc is not None:
-                    ctx.incident = inc
-            return StageResult(True, top.reason, [])
+            top = min(anomalous, key=lambda o: _SEV_RANK.get(o.impact.severity.value, 3))
+            related = [{"signature": o.anomaly.signature, "kind": o.anomaly.kind, "service": o.anomaly.service,
+                        "severity": o.impact.severity.value, "reason": o.impact.severity_reason}
+                       for o in anomalous if o is not top]
+            anomaly = top.anomaly if not related else replace(top.anomaly, detail={**top.anomaly.detail,
+                                                                                   "related": related})
+            ctx.anomaly, ctx.sli, ctx.impact = anomaly, top.sli, top.impact
+            indicator = {"sli": to_jsonable(top.sli), "config_version": top.sli.config_version,
+                         "metric_sli": to_jsonable(top.metric_sli) if top.metric_sli else None,
+                         "paths_agree": top.evaluation.paths_agree, "warnings": list(top.evaluation.warnings)}
+            events = [self._event(EventType.INDICATOR_COMPUTED, indicator),
+                      self._severity_event(ctx, top.impact.severity.value, top.impact.severity_reason, top.impact)]
+            return StageResult(True, top.reason, events)
 
         long_found = observe_long(self.source, run.id, run.sim_now, cfg)
         if long_found:
-            for n, raw in enumerate(long_found):
-                anomaly = from_dict(Anomaly, raw)
-                inc = self._open(anomaly, None, _long_severity(raw), None)
-                if n == 0:
-                    ctx.anomaly = anomaly
-                    if inc is not None:
-                        ctx.incident = inc
+            ranked = sorted(((_long_severity(a), a) for a in long_found),
+                            key=lambda x: (_SEV_RANK.get(x[0][0], 3), _LONG_PRIORITY.get(x[1]["kind"], 9)))
+            (to, reason), raw = ranked[0]
+            related = [{"signature": a["signature"], "kind": a["kind"], "service": a["service"],
+                        "severity": sev, "reason": why} for (sev, why), a in ranked[1:]]
+            detail = {**raw["detail"], "severity": to, "severity_reason": reason}
+            if related:
+                detail["related"] = related
+            ctx.anomaly = from_dict(Anomaly, {**raw, "detail": detail})
             kinds = ", ".join(sorted({a["kind"] for a in long_found}))
-            return StageResult(True, f"{len(long_found)} long-window anomalies ({kinds})", [])
+            return StageResult(True, f"{len(long_found)} long-window anomalies ({kinds}); {reason}",
+                               [self._severity_event(ctx, to, reason, None)])
 
         reasons = "; ".join(o.reason for o in window) or "no indicator crossed a paging tier"
         if not reasons.startswith(NO_BURN):

@@ -68,6 +68,23 @@ long_window:                  # R8: 72 h of 1-minute counters (Part II fixtures,
       objective: 0.999
       budgeting_method: occurrences
       min_requests: 10
+    - id: upstream
+      description: failed upstream attempts seen by the payments-api sidecar, per upstream service
+      kind: ratio
+      scope: internal                     # an internal dependency: SEV-2 unless user-visible burn pages too
+      metric: istio_requests_total
+      match: { reporter: source, source_workload: payments-api }
+      without: [pod, route]
+      group_by: destination_service
+      bad: { response_code_re: "5.." }
+      total_match: { reporter: destination, destination_service: payments-api }
+      total_without: [pod, route]
+      assumption: >-
+        the source reporter exports only failed upstream attempts, so the denominator is
+        the requests payments-api served (each makes at least one call upstream)
+      objective: 0.999
+      budgeting_method: occurrences
+      min_requests: 100
     - id: route
       description: per-route availability (low-traffic routes are guarded)
       kind: ratio

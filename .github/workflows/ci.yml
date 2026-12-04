@@ -12,5 +12,8 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m venv backend/.venv && backend/.venv/bin/pip install -e 'backend[dev]'
+      # Organizer pack (gitignored): acceptance cases + fixtures, as `make setup` does locally.
+      - run: git clone --depth 1 https://github.com/LotifurShabbir/pset_final.git pset_final
+      - run: cp -r pset_final/fixtures fixtures
       - run: backend/.venv/bin/ruff check backend
       - run: cd backend && .venv/bin/pytest

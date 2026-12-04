@@ -43,6 +43,10 @@ class LongSliSpec:
     min_requests: int                 # low-traffic guard per long window
     window_days: int
     description: str = ""
+    total_match: dict[str, str] | None = None    # ratio: denominator selector when it differs from ``match``
+    total_without: tuple[str, ...] = ()
+    scope: str = "user"                          # user | internal (an internal dependency, not the user SLO)
+    assumption: str = ""                         # stated wherever the indicator is shown
 
 
 def parse_long_slis(raw: dict[str, Any] | None) -> list[LongSliSpec]:
@@ -62,6 +66,11 @@ def parse_long_slis(raw: dict[str, Any] | None) -> list[LongSliSpec]:
             raise SloConfigError(f"{where}.threshold_le is required for a latency indicator")
         if kind == "ratio" and not item.get("bad"):
             raise SloConfigError(f"{where}.bad is required for a ratio indicator")
+        scope = str(item.get("scope", "user"))
+        if scope not in ("user", "internal"):
+            raise SloConfigError(f"{where}.scope must be user or internal")
+        if item.get("total_match") is not None and kind != "ratio":
+            raise SloConfigError(f"{where}.total_match applies to ratio indicators only")
         out.append(LongSliSpec(
             id=str(item["id"]),
             kind=kind,
@@ -77,6 +86,11 @@ def parse_long_slis(raw: dict[str, Any] | None) -> list[LongSliSpec]:
             min_requests=int(item.get("min_requests", 0)),
             window_days=int(item.get("window_days", 30)),
             description=str(item.get("description", "")),
+            total_match=None if item.get("total_match") is None
+            else {str(k): str(v) for k, v in item["total_match"].items()},
+            total_without=tuple(item.get("total_without") or ()),
+            scope=scope,
+            assumption=str(item.get("assumption", "")),
         ))
     return out
 
@@ -146,6 +160,18 @@ def build_minutes(series: Iterable[CounterSeries], spec: LongSliSpec, points: in
         total, resets, present = _sum_points(all_rows, points)
         good, r2, _ = _sum_points(good_rows, points)
         bad = [None if t is None else max(0.0, t - min(t, g or 0.0)) for t, g in zip(total, good, strict=True)]
+        resets += r2
+    elif spec.total_match is not None:
+        # The bad side and the denominator come from different series (e.g. the source
+        # reporter exports only failed upstream attempts); the denominator is not grouped.
+        bad_rows = [s for s in rows if label_match(s.labels, spec.bad)]
+        total_rows = [s for s in series if s.name == spec.metric and s.kind == "counter"
+                      and label_match(s.labels, spec.total_match, spec.total_without)]
+        if not bad_rows or not total_rows:
+            return None
+        total, resets, present = _sum_points(total_rows, points)
+        bad, r2, _ = _sum_points(bad_rows, points)
+        bad = [None if t is None else min(t, b or 0.0) for t, b in zip(total, bad, strict=True)]
         resets += r2
     else:
         if not rows:
