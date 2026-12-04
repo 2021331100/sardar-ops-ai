@@ -23,7 +23,10 @@ node_modules/
 frontend/dist/
 *.log
 
-# Local data
+# Local data (fixtures/ is copied from pset_final by `make fixtures`)
+data/
+fixtures/
+frontend/.vite/
 *.db
 *.sqlite
 *.sqlite3
@@ -39,3 +42,4 @@ Thumbs.db
 
 # Local Claude Code settings
 .claude/settings.local.json
+*.tsbuildinfo
