@@ -2,20 +2,24 @@
 // dry run and idempotent execute (R4, R5, R15), and the Git-first saga (R11). The server decides;
 // this tab shows why.
 import { useMemo, useState, type ReactNode } from "react";
+import { ListOrdered, ListX, Route } from "lucide-react";
 import { api } from "../../api/client";
 import { useRole } from "../../app/role";
 import {
+  ActionKindBadge,
   ApprovalBadge,
   AutonomyBadge,
   Badge,
   Banner,
   Button,
   ConfirmDialog,
-  DiffValue,
   Dialog,
+  DiffValue,
   Empty,
   Field,
+  GuardBadge,
   KeyValue,
+  Keyword,
   Mono,
   Panel,
   SafetyBadge,
@@ -190,13 +194,13 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
           {escalation?.payload?.guard?.guard && (
             <>
               {" "}
-              Guard: <Mono>{escalation.payload.guard.guard}</Mono>
+              Guard: <GuardBadge guard={escalation.payload.guard.guard} />
               {escalation.payload.guard.detail?.error && <> ({String(escalation.payload.guard.detail.error)})</>}
             </>
           )}
           {gitPath && (
             <span className="mt-1 block text-text-2">
-              A Git path is in the plan: <Mono>open_revert_pr</Mono> proposes the same field-level revert as a PR that the
+              A Git path is in the plan: <ActionKindBadge kind="open_revert_pr" /> proposes the same field-level revert as a PR that the
               GitOps controller syncs after a named human merges it, so nothing fights the controller.
             </span>
           )}
@@ -215,7 +219,7 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
       )}
 
       {!plan ? (
-        <Panel title="Recovery plan">
+        <Panel color="leaf" icon={Route} title="Recovery plan">
           <Empty
             title="No plan yet"
             hint={
@@ -229,6 +233,8 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
       ) : (
         <>
           <Panel
+            color="leaf"
+            icon={Route}
             title="Recovery plan"
             description="Least to most invasive. Every step passes the safety chain before it runs."
             actions={
@@ -286,7 +292,7 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
             <SagaPanel sagas={sagas.data} action={gitAction} />
           )}
 
-          <Panel title="Steps" description={`${plan.actions.length} steps, least invasive first`} flush>
+          <Panel color="sky" icon={ListOrdered} title="Steps" description={`${plan.actions.length} steps, least invasive first. Open a step to see each guard's verdict.`} flush>
             <Table
               label="Plan steps"
               rows={plan.actions}
@@ -455,9 +461,9 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
       cell: (a) => {
         const saga = a.kind === "open_revert_pr" ? c.sagaOf(a) : undefined;
         return (
-          <div className="flex min-w-0 max-w-[340px] flex-col items-start gap-0.5">
+          <div className="flex min-w-0 max-w-[280px] flex-col items-start gap-1">
             <span className="flex flex-wrap items-center gap-1.5">
-              <Mono>{a.kind}</Mono>
+              <ActionKindBadge kind={a.kind} />
               {a.id === c.plan.primary_action_id && <Badge tone="accent">Primary</Badge>}
               {a.args?.via === "git_pr" && !saga && (
                 <Badge tone="accent" variant="outline">
@@ -478,9 +484,9 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
       header: "Risk",
       cell: (a) => (
         <div className="flex flex-col items-start gap-1">
-          <SafetyBadge idempotencyClass={a.idempotency_class} reversible={a.reversible} note={a.reversibility_note} />
-          <span className="text-sm text-text-2">
-            Needs <Mono>{a.required_autonomy}</Mono>
+          <SafetyBadge idempotencyClass={a.idempotency_class} reversible={a.reversible} note={a.reversibility_note} className="flex-wrap" />
+          <span className="flex items-center gap-1.5 text-sm text-text-2">
+            Needs <AutonomyBadge level={a.required_autonomy} />
           </span>
         </div>
       ),
@@ -497,7 +503,7 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
             <Badge tone={verdictTone[v]} title={blocking ? `${blocking.guard}: ${blocking.reason}` : "Every guard allows"}>
               {verdictLabel[v]}
             </Badge>
-            {blocking && <Mono muted>{blocking.guard}</Mono>}
+            {blocking && <GuardBadge guard={blocking.guard} />}
           </div>
         );
       },
@@ -530,16 +536,17 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
               ? "Merging needs an approval first"
               : undefined;
         return (
-          <div className="flex flex-nowrap justify-end gap-1.5 whitespace-nowrap">
+          // Decision on top, the run below it: the column stays narrow enough that the table fits its panel.
+          <div className="flex flex-col items-end gap-1.5 whitespace-nowrap">
             {pending && (
-              <>
+              <div className="flex gap-1.5">
                 <Button size="sm" variant="primary" disabledReason={approveBlock} onClick={() => c.onDecide(a, "approve")}>
                   Approve
                 </Button>
-                <Button size="sm" disabledReason={approveBlock} onClick={() => c.onDecide(a, "reject")}>
+                <Button size="sm" variant="danger" disabledReason={approveBlock} onClick={() => c.onDecide(a, "reject")}>
                   Reject
                 </Button>
-              </>
+              </div>
             )}
             <Button
               size="sm"
@@ -559,7 +566,7 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
 
 function StepDetail({ action, tools }: { action: PlanAction; tools?: ReactNode }) {
   return (
-    <div className="grid gap-4 py-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+    <div className="grid gap-5 py-1 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="min-w-0">
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <span className="font-medium text-text">Safety chain, in order</span>
@@ -576,7 +583,7 @@ function StepDetail({ action, tools }: { action: PlanAction; tools?: ReactNode }
           items={[
             { label: "Blast radius", value: action.blast_radius, mono: true },
             { label: "Reversibility", value: action.reversibility_note },
-            { label: "Undo", value: action.undo ? <Mono>{String(action.undo.kind ?? "")}</Mono> : "None" },
+            { label: "Undo", value: action.undo ? <ActionKindBadge kind={String(action.undo.kind ?? "")} /> : "None" },
             { label: "Action", value: action.id, mono: true },
             ...(action.approval && action.approval.state !== "pending"
               ? [{ label: "Decided by", value: `${action.approval.approver} (${action.approval.role}): ${action.approval.rationale}` }]
@@ -665,17 +672,23 @@ function LadderNotes({ plan }: { plan: Plan }) {
   const { skipped, excluded } = plan.ladder ?? { skipped: [], excluded: [] };
   if (!skipped?.length && !excluded?.length) return null;
   return (
-    <Panel title="Not in this plan" description="Rungs the ladder left out, and why">
-      <ul className="flex flex-col gap-1">
+    <Panel color="slate" icon={ListX} title="Not in this plan" description="Rungs the ladder left out, and why">
+      <ul className="flex flex-col gap-2.5">
         {skipped.map((s) => (
-          <li key={`s-${s.kind}`} className="flex gap-2">
-            <Mono>{s.kind}</Mono>
+          <li key={`s-${s.kind}`} className="flex items-start gap-3">
+            <ActionKindBadge kind={s.kind} className="shrink-0" />
             <span className="text-text-2">{s.reason}</span>
           </li>
         ))}
         {excluded.map((x, i) => (
-          <li key={`x-${i}`} className="flex gap-2">
-            <Mono>{x.kinds.join(", ")}</Mono>
+          <li key={`x-${i}`} className="flex items-start gap-3">
+            <span className="flex shrink-0 flex-wrap gap-1">
+              {x.kinds.map((k) => (
+                <Keyword key={k} color="slate">
+                  {k}
+                </Keyword>
+              ))}
+            </span>
             <span className="text-text-2">{x.reason}</span>
           </li>
         ))}

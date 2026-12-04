@@ -13,8 +13,9 @@ import { ChevronDown } from "lucide-react";
 import { cx } from "./lib/cx";
 
 const control =
-  "w-full rounded-sm border bg-surface px-2.5 text-base text-text placeholder:text-text-3 disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-text-3";
-const borderOk = "border-border-strong hover:border-text-3 focus:border-accent";
+  "w-full rounded-sm border px-3.5 text-base text-text placeholder:text-text-3 transition-[border-color,box-shadow] duration-150 " +
+  "focus:outline-none focus:ring-4 focus:ring-accent-soft disabled:cursor-not-allowed disabled:bg-surface-2 disabled:text-text-3";
+const borderOk = "border-border-strong hover:border-accent-border focus:border-accent";
 const borderBad = "border-sev1";
 
 export interface FieldProps {
@@ -40,8 +41,8 @@ export function Field({ label, hint, error, children, className }: FieldProps) {
       })
     : children;
   return (
-    <div className={cx("flex flex-col gap-1", className)}>
-      <label htmlFor={id} className="text-sm font-medium text-text-2">
+    <div className={cx("flex flex-col gap-1.5", className)}>
+      <label htmlFor={id} className="text-sm font-semibold text-text">
         {label}
       </label>
       {control}
@@ -63,7 +64,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input({ m
   return (
     <input
       ref={ref}
-      className={cx(control, "h-8", invalid ? borderBad : borderOk, mono && "font-mono text-sm", className)}
+      className={cx(control, "h-11 bg-surface", invalid ? borderBad : borderOk, mono && "font-mono text-sm", className)}
       {...rest}
     />
   );
@@ -78,7 +79,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
   return (
     <textarea
       ref={ref}
-      className={cx(control, "min-h-16 resize-y py-1.5", invalid ? borderBad : borderOk, mono && "font-mono text-sm", className)}
+      className={cx(control, "min-h-24 resize-y bg-surface py-2.5", invalid ? borderBad : borderOk, mono && "font-mono text-sm", className)}
       {...rest}
     />
   );
@@ -90,20 +91,34 @@ export interface SelectOption {
   disabled?: boolean;
 }
 
-export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, "children"> {
+export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, "children" | "size"> {
   options: SelectOption[];
+  /** sm (36px) sits beside a small button in a table row or a panel header; md (44px) is the default. */
+  size?: "sm" | "md";
   /** Adds a first, empty option, e.g. "Any status". */
   placeholder?: string;
 }
 
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(
-  { options, placeholder, className, ...rest },
+  { options, placeholder, className, size = "md", ...rest },
   ref,
 ) {
   const invalid = rest["aria-invalid"] === true || rest["aria-invalid"] === "true";
+  // Full width unless the caller gives a width; `w-full` would otherwise override a className such as `w-36`.
+  const sized = /(^|\s)(w-|min-w-|max-w-)/.test(className ?? "");
   return (
-    <span className={cx("relative inline-flex w-full", className)}>
-      <select ref={ref} className={cx(control, "h-8 appearance-none pr-7", invalid ? borderBad : borderOk)} {...rest}>
+    <span className={cx("relative inline-flex", !sized && "w-full", className)}>
+      <select
+        ref={ref}
+        className={cx(
+          control,
+          // A select is pressed, not typed into: it carries a light fill that turns green under the pointer.
+          "cursor-pointer appearance-none bg-surface-2 font-medium hover:bg-accent-soft",
+          size === "sm" ? "h-9 pr-8 text-sm" : "h-11 pr-10",
+          invalid ? borderBad : borderOk,
+        )}
+        {...rest}
+      >
         {placeholder !== undefined && <option value="">{placeholder}</option>}
         {options.map((o) => (
           <option key={o.value} value={o.value} disabled={o.disabled}>
@@ -111,7 +126,11 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
           </option>
         ))}
       </select>
-      <ChevronDown size={14} aria-hidden className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-text-2" />
+      <ChevronDown
+        size={size === "sm" ? 16 : 18}
+        aria-hidden
+        className={cx("pointer-events-none absolute top-1/2 -translate-y-1/2 text-text-2", size === "sm" ? "right-2.5" : "right-3")}
+      />
     </span>
   );
 });

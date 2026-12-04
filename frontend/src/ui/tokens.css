@@ -3,10 +3,10 @@
  * shadow values in the app. Tailwind exposes these through theme.css (v4) or
  * tailwind-preset.ts (v3); components never hard-code a hex value.
  *
- * Colour carries meaning (PLAN.md §5): one brand accent (tea green), and a
- * meaning colour per state, each in three strengths: the colour itself (text,
- * solid fills, markers), -soft (tinted background) and -border (the tinted
- * edge around a soft fill, so it reads crisp on white and on the page).
+ * Colour: one brand accent (tea green); a meaning colour per state, each in
+ * three strengths: the colour itself (text, solid fills, markers), -soft
+ * (tinted background) and -border (the tinted edge around a soft fill); and a
+ * colour family per section (--sec-*), so every page and panel is recognisable.
  */
 :root {
   /* surfaces: a cool off-white page so white panels stand out */
@@ -29,6 +29,7 @@
   --accent-hover: #244a40;
   --accent-soft: #e4f0eb;
   --accent-border: #b5d2c6;
+  --accent-soft-hover: #d4e8de; /* a tonal button or chip under the pointer */
 
   /* brand chrome: the navigation rail, deep tea */
   --nav-bg: #132a24;
@@ -56,15 +57,56 @@
   --info-soft: #e9f1fb;
   --info-border: #bcd3f0;
 
-  /* shape: hairline depth only, never a glow or a blur */
-  --radius-control: 4px; /* input, badge, button */
-  --radius-panel: 6px; /* panel, dialog */
-  --ui-shadow-control: 0 1px 0 rgba(20, 25, 23, 0.05);
-  --ui-shadow-panel: 0 1px 2px rgba(20, 25, 23, 0.05);
-  --ui-shadow-dialog: 0 8px 24px rgba(0, 0, 0, 0.12);
+  /*
+   * Section colours: each page (and each panel inside it) has its own colour family, so a reader
+   * knows where they are at a glance. They identify a place, never a state: severity and outcome
+   * keep the meaning colours above. Each family: the colour (icon, title, strip; AA on white and
+   * on its own -soft), -strong (hover), -soft (tinted header / card), -border (edge of a tint).
+   */
+  --sec-leaf: #2f5d50;
+  --sec-leaf-strong: #244a40;
+  --sec-leaf-soft: #e6f1ec;
+  --sec-leaf-border: #b5d2c6;
+  --sec-sky: #1f5fa8;
+  --sec-sky-strong: #184d89;
+  --sec-sky-soft: #eaf2fc;
+  --sec-sky-border: #c2d7f1;
+  --sec-teal: #0e6a6f;
+  --sec-teal-strong: #0a5357;
+  --sec-teal-soft: #e3f3f3;
+  --sec-teal-border: #a9d6d8;
+  --sec-ochre: #855700;
+  --sec-ochre-strong: #6b4600;
+  --sec-ochre-soft: #fbf2dc;
+  --sec-ochre-border: #e8cf98;
+  --sec-plum: #7a3b69;
+  --sec-plum-strong: #632f55;
+  --sec-plum-soft: #f7ebf3;
+  --sec-plum-border: #e2c0d7;
+  --sec-indigo: #3f4aa0;
+  --sec-indigo-strong: #333c84;
+  --sec-indigo-soft: #eceefa;
+  --sec-indigo-border: #c6cbef;
+  --sec-moss: #56651c;
+  --sec-moss-strong: #455116;
+  --sec-moss-soft: #f1f4e1;
+  --sec-moss-border: #d2dba6;
+  --sec-slate: #475467;
+  --sec-slate-strong: #344054;
+  --sec-slate-soft: #eef1f5;
+  --sec-slate-border: #d0d6df;
+
+  /* shape: soft, layered depth; never a glow, a blur or a coloured shadow */
+  --radius-tag: 6px; /* badge, count pill */
+  --radius-control: 8px; /* input, button */
+  --radius-panel: 12px; /* panel, card, dialog */
+  --ui-shadow-control: 0 1px 2px rgba(20, 25, 23, 0.06);
+  --ui-shadow-panel: 0 1px 2px rgba(20, 25, 23, 0.04), 0 2px 8px rgba(20, 25, 23, 0.04);
+  --ui-shadow-raised: 0 2px 4px rgba(20, 25, 23, 0.06), 0 8px 20px rgba(20, 25, 23, 0.08);
+  --ui-shadow-dialog: 0 12px 32px rgba(0, 0, 0, 0.16);
 
   /* type (prefixed: Tailwind owns --font-* and --shadow-* names) */
   --ui-font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --ui-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --row-height: 34px;
+  --row-height: 44px; /* table rows: a comfortable click target */
 }

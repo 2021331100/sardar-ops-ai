@@ -46,7 +46,7 @@ export function Timeline({ items, now, empty, className }: TimelineProps) {
   return (
     <ol className={cx("m-0 list-none p-0", className)}>
       {items.map((item, i) => (
-        <li key={item.id} className="grid grid-cols-[156px_16px_minmax(0,1fr)] gap-x-2">
+        <li key={item.id} className="grid grid-cols-[180px_16px_minmax(0,1fr)] gap-x-3">
           <div className="pt-2 text-sm text-text-2">
             <Timestamp value={item.ts} now={now} />
           </div>

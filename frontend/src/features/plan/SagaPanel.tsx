@@ -3,6 +3,7 @@
 // with the PR's patch, the CI checks, what the controller did, the compensations that ran and the
 // repository log. Everything here is read from GET /incidents/{id}/sagas; the server decides.
 import type { ReactNode } from "react";
+import { GitPullRequest } from "lucide-react";
 import { Badge, Banner, DiffValue, KeyValue, Mono, Panel, Table, Timestamp, cx, type Tone } from "../../ui";
 import type { CiCheck, Compensation, GitCommit, PlanAction, Saga, SagaStatus, SagaStep, SagaStepStatus } from "./api";
 
@@ -57,6 +58,8 @@ export function SagaPanel({ sagas, action }: { sagas: Saga[]; action?: PlanActio
   return (
     <Panel
       tone={SAGA_STATUS[current.status]?.tone === "neutral" ? undefined : SAGA_STATUS[current.status]?.tone}
+      color="teal"
+      icon={GitPullRequest}
       title="Git remediation"
       description={
         <>

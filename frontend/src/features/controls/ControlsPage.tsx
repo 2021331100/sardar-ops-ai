@@ -3,9 +3,11 @@
 // needs a role from safety.yaml autonomy_roles. Every change needs a reason and is recorded.
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { Gauge, History, ListChecks, ListTree, Power, SlidersHorizontal, Wallet, Wrench } from "lucide-react";
 import { api } from "../../api/client";
 import { useRole } from "../../app/role";
 import {
+  ActionKindBadge,
   AutonomyBadge,
   Badge,
   Banner,
@@ -16,6 +18,8 @@ import {
   Input,
   KeyValue,
   Mono,
+  PAGES,
+  PageHeader,
   Panel,
   Select,
   Skeleton,
@@ -38,6 +42,8 @@ const rank = (l: string) => LEVELS.indexOf(l);
 type Change =
   | { kind: "level"; level: string; from: string; incident_id?: string; action_kind?: string; scope: string }
   | { kind: "kill"; on: boolean };
+
+const page = PAGES.find((p) => p.path === "/controls")!;
 
 export default function ControlsPage() {
   const { role } = useRole();
@@ -94,23 +100,30 @@ export default function ControlsPage() {
   ];
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold">Controls</h1>
+    <div className="flex flex-col gap-5">
+      <PageHeader title="Controls" color={page.color} icon={SlidersHorizontal} description={page.purpose} />
 
       <Panel
+        color="plum"
+        icon={Power}
         tone={c.kill_switch ? "sev1" : undefined}
         title="Kill switch"
         description="On: every incident is held at L0 before its next step. Nothing runs without a human."
         actions={
           c.kill_switch ? (
             <Button
+              hint="Lets steps run again as the autonomy levels allow. Needs a written reason."
               onClick={() => setChange({ kind: "kill", on: false })}
               disabledReason={privileged ? undefined : `Turning the kill switch off: ${needRole.toLowerCase()}`}
             >
               Turn off
             </Button>
           ) : (
-            <Button variant="danger" onClick={() => setChange({ kind: "kill", on: true })}>
+            <Button
+              variant="danger"
+              hint="Holds every incident at L0 before its next step. Anyone may turn it on; it needs a written reason."
+              onClick={() => setChange({ kind: "kill", on: true })}
+            >
               Turn on kill switch
             </Button>
           )
@@ -125,7 +138,7 @@ export default function ControlsPage() {
         )}
       </Panel>
 
-      <Panel title="Autonomy" description="The level the agent may act at, unless a step or an incident says otherwise">
+      <Panel color="indigo" icon={Gauge} title="Autonomy" description="The level the agent may act at, unless a step or an incident says otherwise">
         <div className="flex flex-wrap items-end gap-3">
           <KeyValue items={[{ label: "Current global level", value: <AutonomyBadge level={c.level} /> }]} />
           <Field label="New level" className="w-64">
@@ -140,14 +153,15 @@ export default function ControlsPage() {
         </div>
       </Panel>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <Panel title="Level required per step" description="A step at or below the incident's level runs without approval" flush>
+      {/* Side by side only on a wide screen: the per-step table needs the width for its level and its editor. */}
+      <div className="grid grid-cols-1 gap-5 2xl:grid-cols-2">
+        <Panel color="teal" icon={ListChecks} title="Level required per step" description="A step at or below the incident's level runs without approval" flush>
           <Table
             label="Level required per step"
             rows={actionRows}
             rowKey={(r) => r.kind}
             columns={[
-              { id: "kind", header: "Step", cell: (r) => <Mono>{r.kind}</Mono>, sortValue: (r) => r.kind },
+              { id: "kind", header: "Step", cell: (r) => <ActionKindBadge kind={r.kind} />, sortValue: (r) => r.kind },
               { id: "level", header: "Requires", cell: (r) => <AutonomyBadge level={r.level} />, sortValue: (r) => r.level },
               {
                 id: "set",
@@ -166,7 +180,7 @@ export default function ControlsPage() {
           />
         </Panel>
 
-        <Panel title="Per-incident levels" description="Overrides the global level for one incident" flush>
+        <Panel color="sky" icon={ListTree} title="Per-incident levels" description="Overrides the global level for one incident" flush>
           <Table
             label="Per-incident levels"
             rows={incidentRows}
@@ -185,7 +199,7 @@ export default function ControlsPage() {
             ]}
             empty="No incident has its own level. Set one below."
           />
-          <div className="flex flex-wrap items-end gap-3 border-t border-border px-4 py-3">
+          <div className="flex flex-wrap items-end gap-3 border-t border-border px-5 py-4">
             <Field label="Incident" className="w-40">
               <Input mono placeholder="INC-0001" value={incidentId} onChange={(e) => setIncidentId(e.target.value.trim())} />
             </Field>
@@ -209,8 +223,8 @@ export default function ControlsPage() {
         </Panel>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <Panel title="Budgets and limits" description="config/safety.yaml, config/agent.yaml and config/adapters.yaml">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
+        <Panel color="ochre" icon={Wallet} title="Budgets and limits" description="config/safety.yaml, config/agent.yaml and config/adapters.yaml">
           <KeyValue
             items={[
               {
@@ -231,7 +245,7 @@ export default function ControlsPage() {
             ]}
           />
         </Panel>
-        <Panel title="Agent tools" description="What the model may call, by permission">
+        <Panel color="moss" icon={Wrench} title="Agent tools" description="What the model may call, by permission">
           <KeyValue
             items={Object.entries(c.tools).map(([perm, tools]) => ({
               label: <Badge tone={perm === "write" ? "sev2" : "neutral"}>{perm}</Badge>,
@@ -242,7 +256,7 @@ export default function ControlsPage() {
         </Panel>
       </div>
 
-      <Panel title="Change history" description="Newest first" flush>
+      <Panel color="slate" icon={History} title="Change history" description="Newest first" flush>
         <Table
           label="Autonomy and kill switch changes"
           rows={c.history}
@@ -302,8 +316,8 @@ function ActionLevelEditor({
 }) {
   const [to, setTo] = useState(level);
   return (
-    <div className="flex justify-end gap-1.5">
-      <Select aria-label="Required level" className="w-24" value={to} onChange={(e) => setTo(e.target.value)} options={LEVELS.map((l) => ({ value: l, label: l }))} />
+    <div className="flex justify-end gap-2">
+      <Select aria-label="Required level" size="sm" className="w-24" value={to} onChange={(e) => setTo(e.target.value)} options={LEVELS.map((l) => ({ value: l, label: l }))} />
       <Button size="sm" disabledReason={block(to)} onClick={() => onSet(to)}>
         Set
       </Button>

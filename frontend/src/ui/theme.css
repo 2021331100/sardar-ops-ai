@@ -26,6 +26,7 @@
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-hover: var(--accent-soft-hover);
   --color-sev1: var(--sev1);
   --color-sev1-hover: var(--sev1-hover);
   --color-sev1-soft: var(--sev1-soft);
@@ -50,23 +51,56 @@
   --color-sev3-border: var(--sev3-border);
   --color-ok-border: var(--ok-border);
   --color-info-border: var(--info-border);
+  --color-sec-leaf: var(--sec-leaf);
+  --color-sec-leaf-strong: var(--sec-leaf-strong);
+  --color-sec-leaf-soft: var(--sec-leaf-soft);
+  --color-sec-leaf-border: var(--sec-leaf-border);
+  --color-sec-sky: var(--sec-sky);
+  --color-sec-sky-strong: var(--sec-sky-strong);
+  --color-sec-sky-soft: var(--sec-sky-soft);
+  --color-sec-sky-border: var(--sec-sky-border);
+  --color-sec-teal: var(--sec-teal);
+  --color-sec-teal-strong: var(--sec-teal-strong);
+  --color-sec-teal-soft: var(--sec-teal-soft);
+  --color-sec-teal-border: var(--sec-teal-border);
+  --color-sec-ochre: var(--sec-ochre);
+  --color-sec-ochre-strong: var(--sec-ochre-strong);
+  --color-sec-ochre-soft: var(--sec-ochre-soft);
+  --color-sec-ochre-border: var(--sec-ochre-border);
+  --color-sec-plum: var(--sec-plum);
+  --color-sec-plum-strong: var(--sec-plum-strong);
+  --color-sec-plum-soft: var(--sec-plum-soft);
+  --color-sec-plum-border: var(--sec-plum-border);
+  --color-sec-indigo: var(--sec-indigo);
+  --color-sec-indigo-strong: var(--sec-indigo-strong);
+  --color-sec-indigo-soft: var(--sec-indigo-soft);
+  --color-sec-indigo-border: var(--sec-indigo-border);
+  --color-sec-moss: var(--sec-moss);
+  --color-sec-moss-strong: var(--sec-moss-strong);
+  --color-sec-moss-soft: var(--sec-moss-soft);
+  --color-sec-moss-border: var(--sec-moss-border);
+  --color-sec-slate: var(--sec-slate);
+  --color-sec-slate-strong: var(--sec-slate-strong);
+  --color-sec-slate-soft: var(--sec-slate-soft);
+  --color-sec-slate-border: var(--sec-slate-border);
 
   --font-*: initial;
   --font-sans: var(--ui-font-sans);
   --font-mono: var(--ui-font-mono);
 
-  /* 13 secondary · 14 base · 16 section title · 22 page title (one step up for legibility on a projector) */
+  /* 14 secondary · 16 body · 18 section title · 26 page title */
   --text-*: initial;
-  --text-sm: 13px;
-  --text-sm--line-height: 18px;
-  --text-base: 14px;
-  --text-base--line-height: 21px;
-  --text-md: 16px;
-  --text-md--line-height: 24px;
-  --text-lg: 22px;
-  --text-lg--line-height: 30px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-md: 18px;
+  --text-md--line-height: 26px;
+  --text-lg: 26px;
+  --text-lg--line-height: 34px;
 
   --radius-*: initial;
+  --radius-badge: var(--radius-tag);
   --radius-sm: var(--radius-control);
   --radius-md: var(--radius-panel);
   --radius-full: 9999px;
@@ -74,6 +108,7 @@
   --shadow-*: initial;
   --shadow-control: var(--ui-shadow-control);
   --shadow-panel: var(--ui-shadow-panel);
+  --shadow-raised: var(--ui-shadow-raised);
   --shadow-dialog: var(--ui-shadow-dialog);
 
   --drop-shadow-*: initial;

@@ -14,8 +14,8 @@ html {
   background: var(--bg);
   color: var(--text);
   font-family: var(--ui-font-sans);
-  font-size: 14px;
-  line-height: 21px;
+  font-size: 16px;
+  line-height: 24px;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -28,7 +28,18 @@ body {
 
 :focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: 2px;
+}
+
+/* Motion answers a person's action; anyone who asked the OS for less motion gets none. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
 }
 
 ::selection {
@@ -36,7 +47,7 @@ body {
   color: var(--text);
 }
 
-/* Page titles: a touch tighter, so a 20px title reads as a heading, not as body text scaled up. */
+/* Page titles: a touch tighter, so a 26px title reads as a heading, not as body text scaled up. */
 h1 {
   letter-spacing: -0.012em;
 }
@@ -45,4 +56,70 @@ h1 {
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
+}
+
+/*
+ * Links inside the page (not the navigation rail): tea green, and a tint with a halo under the pointer,
+ * so every link reads as pressable. The halo is a box-shadow, so it never moves the text around it.
+ * A link that is an ID (font-mono: INC-0003, ACT-0012) is a chip at rest: a pressable key, not a word.
+ */
+main a[href] {
+  color: var(--accent);
+  font-weight: 500;
+  border-radius: 4px;
+  transition: background-color 150ms ease-out, box-shadow 150ms ease-out, color 150ms ease-out;
+}
+main a[href]:hover {
+  color: var(--accent-hover);
+  background-color: var(--accent-soft);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+main a[href].font-mono,
+main .font-mono a[href] {
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--accent-border);
+  background-color: var(--accent-soft);
+  text-decoration: none;
+  line-height: 22px;
+}
+main a[href].font-mono:hover,
+main .font-mono a[href]:hover {
+  border-color: var(--accent);
+  background-color: var(--accent-soft-hover);
+  box-shadow: none;
+}
+
+/*
+ * A link in a panel's header ("All incidents", "SLO page", "Details") is the panel's action: it looks like
+ * a secondary Button (tonal green, an edge, lifts on hover), so every pressable thing on a page reads the same.
+ */
+main section > header a[href]:not(.font-mono) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius-control);
+  background-color: var(--accent-soft);
+  color: var(--accent-hover);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: var(--ui-shadow-control);
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out,
+    transform 150ms ease-out;
+}
+main section > header a[href]:not(.font-mono):hover {
+  border-color: var(--accent);
+  background-color: var(--accent-soft-hover);
+  box-shadow: var(--ui-shadow-raised);
+  transform: translateY(-1px);
+}
+main section > header a[href]:not(.font-mono):active {
+  background-color: var(--accent-border);
+  box-shadow: none;
+  transform: none;
 }

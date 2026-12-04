@@ -33,6 +33,15 @@ export type { TabItem, TabsProps } from "./Tabs";
 export { Panel } from "./Panel";
 export type { PanelProps } from "./Panel";
 
+export { Keyword, ActionKindBadge, GuardBadge, actionKindColor, guardColor } from "./keywords";
+export type { KeywordProps } from "./keywords";
+
+export { PageHeader } from "./PageHeader";
+export type { PageHeaderProps } from "./PageHeader";
+
+export { SECTION, PAGES, sectionFor } from "./sections";
+export type { SectionFamily, SectionClasses, PageSection } from "./sections";
+
 export { Banner } from "./Banner";
 export type { BannerProps, BannerTone } from "./Banner";
 

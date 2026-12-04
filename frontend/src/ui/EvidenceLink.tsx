@@ -27,7 +27,7 @@ export function EvidenceLink({ kind, id, note, onOpen, className }: EvidenceLink
   const Icon = icons[kind as EvidenceKind] ?? Search;
   const body = (
     <>
-      <Icon size={12} aria-hidden className="shrink-0" />
+      <Icon size={14} aria-hidden className="shrink-0" />
       <span className="font-mono text-sm">{id}</span>
       {note && <span className="text-sm text-text-2">{note}</span>}
     </>
@@ -45,7 +45,11 @@ export function EvidenceLink({ kind, id, note, onOpen, className }: EvidenceLink
       type="button"
       onClick={() => onOpen({ kind, id })}
       aria-label={`Open ${kind} evidence ${id}`}
-      className={cx(base, "-mx-1 px-1 text-accent hover:bg-accent-soft hover:underline", className)}
+      className={cx(
+        base,
+        "border border-accent-border bg-accent-soft px-1.5 py-px text-accent-hover transition-colors duration-150 hover:border-accent hover:bg-accent-soft-hover",
+        className,
+      )}
     >
       {body}
     </button>

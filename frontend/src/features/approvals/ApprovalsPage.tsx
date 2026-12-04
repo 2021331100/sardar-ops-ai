@@ -2,15 +2,19 @@
 // it escalates (R15), and the in-app notifications. An approval covers one step with its exact arguments.
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { CheckSquare, History, Hourglass } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useRole } from "../../app/role";
 import {
+  ActionKindBadge,
   ApprovalBadge,
   Badge,
   Button,
   ConfirmDialog,
   Mono,
+  PAGES,
+  PageHeader,
   Panel,
   Select,
   Skeleton,
@@ -34,6 +38,8 @@ import NotificationsPanel from "./NotificationsPanel";
 
 type Decision = "approve" | "reject" | "escalate";
 const verb: Record<Decision, string> = { approve: "Approve", reject: "Reject", escalate: "Escalate" };
+
+const page = PAGES.find((p) => p.path === "/approvals")!;
 
 export default function ApprovalsPage() {
   const { role } = useRole();
@@ -72,7 +78,7 @@ export default function ApprovalsPage() {
       header: "Step",
       cell: (r) => (
         <div className="flex min-w-0 max-w-[300px] flex-col">
-          <Mono>{r.action?.kind ?? r.action_id}</Mono>
+          {r.action?.kind ? <ActionKindBadge kind={r.action.kind} /> : <Mono>{r.action_id}</Mono>}
           <span className="truncate" title={r.action?.target}>
             <Mono muted>{r.action?.target}</Mono>
           </span>
@@ -115,14 +121,31 @@ export default function ApprovalsPage() {
       header: "",
       align: "right",
       cell: (r) => (
-        <div className="flex flex-nowrap justify-end gap-1.5 whitespace-nowrap">
-          <Button size="sm" variant="primary" disabledReason={block} onClick={() => setDeciding({ row: r, decision: "approve" })}>
+        <div className="flex flex-nowrap justify-end gap-2 whitespace-nowrap">
+          <Button
+            size="sm"
+            variant="primary"
+            disabledReason={block}
+            hint="Lets this step run with exactly these arguments. You will be asked for a rationale."
+            onClick={() => setDeciding({ row: r, decision: "approve" })}
+          >
             Approve
           </Button>
-          <Button size="sm" disabledReason={block} onClick={() => setDeciding({ row: r, decision: "reject" })}>
+          <Button
+            size="sm"
+            disabledReason={block}
+            hint="Stops this step. The incident moves to needs review."
+            onClick={() => setDeciding({ row: r, decision: "reject" })}
+          >
             Reject
           </Button>
-          <Button size="sm" variant="ghost" disabledReason={block} onClick={() => setDeciding({ row: r, decision: "escalate" })}>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabledReason={block}
+            hint="Hands the incident to a person with the full evidence bundle."
+            onClick={() => setDeciding({ row: r, decision: "escalate" })}
+          >
             Escalate
           </Button>
         </div>
@@ -131,10 +154,12 @@ export default function ApprovalsPage() {
   ];
 
   return (
-    <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold">Approvals</h1>
+    <div className="flex flex-col gap-5">
+      <PageHeader title="Approvals" color={page.color} icon={CheckSquare} description={page.purpose} />
       <ErrorBanner title="Could not load approvals" error={pending.error} />
       <Panel
+        color="plum"
+        icon={Hourglass}
         title="Waiting for a decision"
         description={
           controls.data
@@ -168,6 +193,8 @@ export default function ApprovalsPage() {
       <NotificationsPanel />
 
       <Panel
+        color="slate"
+        icon={History}
         title="Decided"
         actions={
           <Select

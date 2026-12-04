@@ -124,7 +124,7 @@ export function Table<T>({
       <table aria-label={label} className="w-full border-separate border-spacing-0 text-base">
         <thead>
           <tr>
-            {renderExpanded && <th aria-label="Expand" className="sticky top-0 z-[1] h-8 w-8 border-b border-border bg-surface-2" />}
+            {renderExpanded && <th aria-label="Expand" className="sticky top-0 z-[1] h-11 w-10 border-b border-border bg-surface-2" />}
             {columns.map((c) => {
               const sortable = Boolean(c.sortValue);
               const active = sort?.id === c.id;
@@ -136,7 +136,7 @@ export function Table<T>({
                   aria-sort={active ? (sort!.dir === "asc" ? "ascending" : "descending") : undefined}
                   style={c.width !== undefined ? { width: c.width } : undefined}
                   className={cx(
-                    "sticky top-0 z-[1] h-8 border-b border-border bg-surface-2 px-3 text-sm font-semibold uppercase tracking-[0.04em] whitespace-nowrap text-text-3",
+                    "sticky top-0 z-[1] h-11 border-b border-border bg-surface-2 px-4 text-sm font-semibold whitespace-nowrap text-text-2",
                     alignClass[alignOf(c)],
                   )}
                 >
@@ -145,13 +145,13 @@ export function Table<T>({
                       type="button"
                       onClick={() => toggleSort(c.id)}
                       className={cx(
-                        "inline-flex items-center gap-1 font-semibold uppercase tracking-[0.04em] hover:text-text",
+                        "-mx-1.5 inline-flex items-center gap-1 rounded-badge px-1.5 py-0.5 font-semibold transition-colors duration-150 hover:bg-surface-3 hover:text-text",
                         alignOf(c) === "right" && "flex-row-reverse",
-                        active && "text-text",
+                        active && "bg-surface-3 text-text",
                       )}
                     >
                       {c.header}
-                      <SortIcon size={12} aria-hidden className={active ? "text-text" : "text-text-3"} />
+                      <SortIcon size={14} aria-hidden className={active ? "text-text" : "text-text-3"} />
                     </button>
                   ) : (
                     c.header
@@ -166,7 +166,7 @@ export function Table<T>({
             <tr>
               <td colSpan={colCount} className="p-0">
                 {typeof empty === "string" ? (
-                  <div className="px-4 py-6 text-center text-text-2">{empty}</div>
+                  <div className="px-5 py-8 text-center text-text-2">{empty}</div>
                 ) : (
                   (empty ?? <Empty title="No rows to show." />)
                 )}
@@ -186,13 +186,13 @@ export function Table<T>({
                     tabIndex={clickable ? 0 : undefined}
                     aria-selected={selectedKey !== undefined ? selectedKey === key : undefined}
                     className={cx(
-                      "h-[34px] hover:bg-surface-2",
-                      clickable && "cursor-pointer",
+                      "h-[var(--row-height)] transition-colors duration-150",
+                      clickable ? "cursor-pointer hover:bg-accent-soft" : "hover:bg-surface-2",
                       selectedKey === key && "bg-accent-soft hover:bg-accent-soft",
                     )}
                   >
                     {renderExpanded && (
-                      <td className="w-8 border-b border-border pl-2">
+                      <td className="w-10 border-b border-border pl-2">
                         {detail !== null && (
                           <button
                             type="button"
@@ -202,9 +202,9 @@ export function Table<T>({
                               e.stopPropagation();
                               toggleRow(key);
                             }}
-                            className="inline-flex h-6 w-6 items-center justify-center rounded-sm text-text-2 hover:bg-surface-2 hover:text-text"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-border bg-surface-2 text-text-2 transition-colors duration-150 hover:border-accent-border hover:bg-accent-soft hover:text-accent"
                           >
-                            <ChevronRight size={14} aria-hidden className={cx(isOpen && "rotate-90")} />
+                            <ChevronRight size={16} aria-hidden className={cx("transition-transform duration-150", isOpen && "rotate-90")} />
                           </button>
                         )}
                       </td>
@@ -213,7 +213,7 @@ export function Table<T>({
                       <td
                         key={c.id}
                         className={cx(
-                          "border-b border-border px-3 py-1.5 align-middle text-text",
+                          "border-b border-border px-4 py-2.5 align-middle text-text",
                           alignClass[alignOf(c)],
                           (c.numeric || c.mono) && "tabular-nums",
                           c.mono && "font-mono text-sm whitespace-nowrap",
@@ -225,7 +225,7 @@ export function Table<T>({
                   </tr>
                   {isOpen && (
                     <tr>
-                      <td colSpan={colCount} className="border-b border-border bg-bg px-4 py-3">
+                      <td colSpan={colCount} className="border-b border-border bg-surface-2 px-5 py-4">
                         {detail}
                       </td>
                     </tr>
