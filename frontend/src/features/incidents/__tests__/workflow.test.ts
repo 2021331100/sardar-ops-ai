@@ -45,7 +45,7 @@ describe("incident workflow", () => {
   });
 
   it("marks a revert PR waiting to merge as a person's step", () => {
-    const saga = { status: "waiting_approval", pr: { state: "open" }, checks: [{ name: "ci", ok: true, detail: "" }] } as unknown as Saga;
+    const saga = { plan_id: "P1", status: "waiting_approval", pr: { state: "open" }, checks: [{ name: "ci", ok: true, detail: "" }] } as unknown as Saga;
     const v = workflowOf(inc({ status: "EXECUTING", plan_ids: ["P1"] }), [saga], 0, [ev("approval_requested")]);
     expect(states(v)).toMatchObject({ approve: "done", execute: "waiting" });
     expect(v.steps.find((s) => s.id === "execute")?.detail).toBe("PR open, CI passed");
@@ -110,6 +110,67 @@ describe("incident workflow", () => {
     ];
     const v = workflowOf(inc({ status: "AWAITING_APPROVAL", plan_ids: ["P1", "P2"] }), [], 0, events);
     expect(v.current).toBe("execute");
+  });
+
+  it("ignores a revert PR from an earlier plan version", () => {
+    const old = { plan_id: "P1", status: "compensated", pr: { state: "closed" }, checks: [] } as unknown as Saga;
+    const v = workflowOf(inc({ status: "ESCALATED", attribution: { verdict: "attributed" }, plan_ids: ["P1", "P2"] }), [old], 0, [
+      ev("plan_proposed"),
+      ev("incident_escalated", { reason: "roll_back refused by action_budget", guard: { guard: "action_budget" } }),
+      ev("status_changed", { resumed_from: "ESCALATED" }),
+      ev("plan_proposed"),
+      ev("incident_escalated", { reason: "load_shed refused by action_budget", guard: { guard: "action_budget" } }),
+    ]);
+    expect(v.current).toBe("plan");
+    expect(v.steps.find((s) => s.id === "execute")?.detail).toBeUndefined();
+    expect(v.next.body).toMatch(/^load_shed refused by action_budget\./);
+  });
+
+  it("says a revert PR that could not open stopped the fix, before any approval", () => {
+    const saga = { plan_id: "P1", status: "compensated", pr: null, checks: [] } as unknown as Saga;
+    const v = workflowOf(inc({ status: "ESCALATED", attribution: { verdict: "attributed" }, plan_ids: ["P1"] }), [saga], 0, [
+      ev("plan_proposed"),
+      ev("incident_escalated", { reason: "revert PR stopped and compensated: could not open the PR." }),
+    ]);
+    expect(v.current).toBe("execute");
+    expect(v.steps.find((s) => s.id === "execute")?.detail).toBe("PR could not open");
+    expect(v.steps.find((s) => s.id === "approve")?.detail).toBe("Not reached");
+    expect(v.next.body).toMatch(/^revert PR stopped and compensated: could not open the PR\. Read/);
+  });
+
+  it("stops at verify when the merged revert PR did not recover the service", () => {
+    const saga = { plan_id: "P1", status: "verify_failed", pr: { state: "merged" }, checks: [] } as unknown as Saga;
+    const v = workflowOf(inc({ status: "ESCALATED", attribution: { verdict: "attributed" }, plan_ids: ["P1"] }), [saga], 0, [
+      ev("incident_escalated", { reason: "revert PR did not recover" }),
+    ]);
+    expect(v.current).toBe("verify");
+    expect(states(v)).toMatchObject({ execute: "done", verify: "blocked" });
+  });
+
+  it("explains a failed verification that sent the incident back to planning", () => {
+    const failed = ev("verification_failed", { verification: { note: "cause removed, symptom persists: error rate 9.10%" } });
+    const v = workflowOf(inc({ status: "PLANNING", attribution: { verdict: "attributed" }, plan_ids: ["P1", "P2"] }), [], 0, [
+      ev("plan_proposed"),
+      ev("action_executed", { action_id: "A1" }),
+      failed,
+      ev("plan_proposed"),
+    ]);
+    expect(v.current).toBe("plan");
+    expect(v.steps.find((s) => s.id === "plan")?.detail).toBe("Verify failed, plan again");
+    expect(v.steps.find((s) => s.id === "verify")?.detail).toBe("Last try not recovered");
+    expect(v.next.title).toMatch(/has not recovered/);
+    expect(v.next.body).toContain("symptom persists");
+  });
+
+  it("stops at verify when the same plan failed verification twice", () => {
+    const v = workflowOf(inc({ status: "ESCALATED", attribution: { verdict: "attributed" }, plan_ids: ["P1"] }), [], 0, [
+      ev("plan_proposed"),
+      ev("action_executed", { action_id: "A1" }),
+      ev("verification_failed", { verification: { note: "not recovered" } }),
+      ev("incident_escalated", { reason: "the same plan failed verification 2 times" }),
+    ]);
+    expect(v.current).toBe("verify");
+    expect(v.steps.find((s) => s.id === "verify")?.detail).toBe("Not recovered");
   });
 
   it("shows where an escalated incident stopped", () => {

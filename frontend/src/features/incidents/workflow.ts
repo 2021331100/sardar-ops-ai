@@ -60,6 +60,7 @@ export function latestSaga(sagas: Saga[] | undefined): Saga | undefined {
 }
 
 function prLine(saga: Saga | undefined): string | undefined {
+  if (saga?.status === "compensated") return saga.pr ? "PR stopped, undone" : "PR could not open";
   if (!saga?.pr) return saga ? "Rollback in the cluster" : undefined;
   if (saga.pr.state === "merged") return "PR merged";
   if (saga.pr.state === "closed") return "PR closed";
@@ -77,6 +78,26 @@ function sinceResume(events: HistoryEvent[]): HistoryEvent[] {
   return events;
 }
 
+const lastIndex = (events: HistoryEvent[], type: string) => events.map((e) => e.type).lastIndexOf(type);
+
+/**
+ * A failed verification sends the incident back to PLANNING for another plan (the same plan twice escalates).
+ * `failed` is that verification; `cycle` holds the events after it, once a new plan exists, so the new
+ * try is judged on its own. Until then the failed verification is where this attempt stands.
+ */
+function currentCycle(attempt: HistoryEvent[]): { cycle: HistoryEvent[]; failed?: HistoryEvent; stuckAtVerify: boolean } {
+  const vf = lastIndex(attempt, "verification_failed");
+  if (vf < 0) return { cycle: attempt, stuckAtVerify: false };
+  const replanned = lastIndex(attempt, "plan_proposed") > vf;
+  return { cycle: replanned ? attempt.slice(vf + 1) : attempt, failed: attempt[vf], stuckAtVerify: !replanned };
+}
+
+/** The note of a failed verification, e.g. "cause removed, symptom persists: error rate 9.1% ...". */
+const failedNote = (e: HistoryEvent | undefined): string | undefined => {
+  const v = e?.payload?.verification as { note?: unknown } | undefined;
+  return typeof v?.note === "string" ? v.note.trim().replace(/\.+$/, "") : undefined;
+};
+
 /** Each step's newest approval event, keyed by action_id: a step still waits while its newest one is a request. */
 function approvals(events: HistoryEvent[]): { open: number; granted: number } {
   const last = new Map<string, string>();
@@ -93,11 +114,20 @@ function stoppedAt(inc: IncidentDoc, saga: Saga | undefined, events: HistoryEven
   if (!inc.attribution || inc.attribution.verdict !== "attributed") return "cause";
   if (!inc.plan_ids.length) return "plan";
   if (events.some((e) => e.type === "approval_rejected" || e.type === "approval_timed_out")) return "approve";
-  if (saga?.status === "done" || events.some((e) => e.type === "action_executed")) return "verify";
+  // The fix landed (a step ran, or the revert PR merged and synced): what stopped it is the verification.
+  if (saga && ["verifying", "verify_failed", "done"].includes(saga.status)) return "verify";
+  if (events.some((e) => e.type === "action_executed")) return "verify";
   if (saga || events.some((e) => e.type === "action_failed" || e.type === "action_refused")) return "execute";
   if (events.some((e) => e.type === "approval_requested")) return "approve";
   // Nothing ran and nobody was asked: the safety chain refused the plan's step when the plan was made.
   return "plan";
+}
+
+/** Why the newest escalation happened, as the server wrote it. */
+function escalationReason(events: HistoryEvent[]): string | undefined {
+  const e = [...events].reverse().find((x) => x.type === "incident_escalated");
+  const r = e?.payload?.reason;
+  return typeof r === "string" && r.trim() ? r.trim().replace(/\.+$/, "") : undefined;
 }
 
 /** The guard that refused, from the newest escalation, e.g. "action_budget". */
@@ -113,10 +143,13 @@ export function workflowOf(
   pendingApprovals: number,
   events: HistoryEvent[],
 ): WorkflowView {
-  const saga = latestSaga(sagas);
+  // Only the current plan's revert PR counts: a PR from an earlier plan version is history, not this try.
+  const latestPlan = inc.plan_ids[inc.plan_ids.length - 1];
+  const saga = latestSaga((sagas ?? []).filter((s) => s.plan_id === latestPlan));
   const attempt = sinceResume(events);
-  const askedApproval = attempt.some((e) => e.type === "approval_requested");
-  const decided = approvals(attempt);
+  const { cycle, failed, stuckAtVerify } = currentCycle(attempt);
+  const askedApproval = cycle.some((e) => e.type === "approval_requested");
+  const decided = approvals(cycle);
   const resolved = inc.status === "RESOLVED";
   const escalated = inc.status === "ESCALATED";
 
@@ -126,7 +159,7 @@ export function workflowOf(
     current = null;
     state = "done";
   } else if (escalated) {
-    current = stoppedAt(inc, saga, attempt);
+    current = stuckAtVerify ? "verify" : stoppedAt(inc, saga, cycle);
     state = "blocked";
   } else {
     const at = AT[inc.status] ?? { step: "cause" as StepId, state: "active" as StepState };
@@ -154,9 +187,11 @@ export function workflowOf(
           ? "Confirm or correct it"
           : undefined,
     plan:
-      escalated && current === "plan" && escalationGuard(attempt)
-        ? `Refused by ${escalationGuard(attempt)}`
-        : inc.plan_ids.length
+      escalated && current === "plan" && escalationGuard(cycle)
+        ? `Refused by ${escalationGuard(cycle)}`
+        : failed && current === "plan"
+          ? "Verify failed, plan again"
+          : inc.plan_ids.length
           ? `${inc.plan_ids.length} plan version${inc.plan_ids.length > 1 ? "s" : ""}`
           : undefined,
     approve: pendingApprovals
@@ -164,10 +199,21 @@ export function workflowOf(
       : ci > ORDER.indexOf("approve")
         ? askedApproval
           ? "Approved"
-          : "Not needed"
+          : escalated && !cycle.some((e) => e.type === "action_executed") && saga?.status !== "done"
+            ? "Not reached" // stopped before anyone was asked (a revert PR asks only after it opens)
+            : "Not needed"
         : undefined,
     execute: prLine(saga) ?? (current === "execute" && state === "waiting" ? "Approved, ready to run" : undefined),
-    verify: inc.verification ? (inc.verification.recovered ? "Recovered" : "Not recovered yet") : undefined,
+    verify:
+      failed && ci <= ORDER.indexOf("verify") && (current !== "verify" || stuckAtVerify)
+        ? stuckAtVerify
+          ? "Not recovered"
+          : "Last try not recovered"
+        : inc.verification
+          ? inc.verification.recovered
+            ? "Recovered"
+            : "Not recovered yet"
+          : undefined,
     close: resolved ? "Resolved" : escalated ? "Escalated to a person" : undefined,
   };
 
@@ -177,7 +223,14 @@ export function workflowOf(
     detail: details[id],
   }));
 
-  return { steps, current, next: nextAction(inc, current, state, saga, pendingApprovals) };
+  return {
+    steps,
+    current,
+    next: nextAction(inc, current, state, saga, pendingApprovals, {
+      reason: escalated ? escalationReason(attempt) : undefined,
+      failedNote: failed ? failedNote(failed) : undefined,
+    }),
+  };
 }
 
 function nextAction(
@@ -186,6 +239,7 @@ function nextAction(
   state: StepState,
   saga: Saga | undefined,
   pending: number,
+  why: { reason?: string; failedNote?: string } = {},
 ): NextAction {
   if (current === null) {
     return {
@@ -199,7 +253,9 @@ function nextAction(
     return {
       tone: "sev1",
       title: "Escalated to a person",
-      body: "The pipeline stopped and handed this incident over with its evidence. Read why, then resume with a new plan or close it by hand.",
+      body: why.reason
+        ? `${why.reason}. Read the evidence, then resume with a new plan or close it by hand.`
+        : "The pipeline stopped and handed this incident over with its evidence. Read why, then resume with a new plan or close it by hand.",
       cta: { label: "Review and resume", tab: "plan" },
     };
   }
@@ -219,6 +275,14 @@ function nextAction(
             cta: { label: "Watch the agent", tab: "agent" },
           };
     case "plan":
+      if (why.failedNote) {
+        return {
+          tone: "sev2",
+          title: "The fix ran, but the service has not recovered",
+          body: `Verification: ${why.failedNote}. The incident went back to planning for a different step; the same plan is never run a third time.`,
+          cta: { label: inc.plan_ids.length ? "Open the new plan" : "Propose a plan", tab: "plan" },
+        };
+      }
       return inc.plan_ids.length
         ? {
             tone: "accent",
