@@ -130,7 +130,8 @@ def build_observe_stages(observe: ObserveStore) -> list:
     return [CollectStage(observe), ObserveStage(observe, lambda: observe_config(observe))]
 
 
-def _handoff(run: ScenarioRun, kind: str, records: list[dict[str, Any]] | dict[str, Any]) -> str:
+def _handoff(run: ScenarioRun, kind: str, records: list[dict[str, Any]] | dict[str, Any],
+             context: dict[str, Any] | None = None) -> str:
     if not records:
         return "none"
     module_name, func_name = HANDOFFS[kind]
@@ -138,7 +139,11 @@ def _handoff(run: ScenarioRun, kind: str, records: list[dict[str, Any]] | dict[s
         func = getattr(importlib.import_module(module_name), func_name)
     except (ImportError, AttributeError):
         return "pending: ingest function not available"
-    func(run, records)
+    if kind == "changes":
+        # the fixture context carries the remediation attempt (H): without it attribution declines
+        func(run, records, context=dict(context or {}))
+    else:
+        func(run, records)
     return "stored"
 
 
@@ -199,7 +204,7 @@ class ReplayService:
         run = ScenarioRun(run_id, info.id, seed, reading, sc.window_start, sc.window_end, sc.window_end)
         counts = {"requests": len(sc.requests), "metrics": len(sc.metrics),
                   "handoff": {"logs": _handoff(run, "logs", sc.logs), "spans": _handoff(run, "spans", sc.spans),
-                              "changes": _handoff(run, "changes", sc.config_revisions)}}
+                              "changes": _handoff(run, "changes", sc.config_revisions, sc.context)}}
         return run, {"title": sc.title or info.title, "part": info.part, "source_file": info.file,
                      "requests_per_second": sc.requests_per_second, "context": sc.context, "counts": counts,
                      "requests": sc.requests, "samples": sc.metrics}
@@ -222,7 +227,7 @@ class ReplayService:
         spans = otlp.get("spans") or otlp.get("traces") or data.get("trace_spans") or []
         counts = {"counter_series": len(series), "points": timeline.points,
                   "handoff": {"logs": _handoff(run, "logs", logs), "spans": _handoff(run, "spans", spans),
-                              "changes": _handoff(run, "changes", changes)}}
+                              "changes": _handoff(run, "changes", changes, data.get("context"))}}
         return run, {"title": info.title, "part": info.part, "source_file": info.file,
                      "requests_per_second": 0.0, "context": data.get("context") or {}, "counts": counts,
                      "counters": (timeline, series)}
