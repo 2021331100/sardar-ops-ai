@@ -9,6 +9,7 @@ safety.yaml `approvals.approver_roles` may decide (FORBIDDEN_ROLE otherwise). Ti
 """
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from fastapi import APIRouter
@@ -21,6 +22,7 @@ from sardar.app.config import settings
 from sardar.app.routers.plans import Actor, Role, remediation, require_writable
 from sardar.domain.codec import to_jsonable
 
+log = logging.getLogger(__name__)
 router = APIRouter(tags=["approvals"])
 
 
@@ -50,8 +52,11 @@ def list_approvals(state: Literal["pending", "approved", "rejected", "timed_out"
 @router.get("/notifications")
 def list_notifications(unread: bool = False, incident_id: str | None = None, limit: int = 50) -> dict:
     """Catches the relay up first (cheap, idempotent), so the inbox is current even between worker ticks."""
-    if deps.store().healthy():
-        notifications(deps.services()).tick()
+    try:
+        if deps.store().healthy():
+            notifications(deps.services()).tick()
+    except Exception:  # noqa: BLE001 - catching up is best effort; the worker's tick delivers the rest
+        log.warning("notification catch-up failed; serving the inbox as it is", exc_info=True)
     inbox = InAppNotifier(settings().db_path)
     return {"items": inbox.list(unread=unread, incident_id=incident_id, limit=limit),
             "unread": inbox.unread_count(), "mode": notification_mode()}

@@ -54,15 +54,24 @@ def _verification_note(event: DomainEvent) -> str:
     return str((_p(event, "verification", {}) or {}).get("note") or "")
 
 
+def _approval_body(event: DomainEvent) -> str:
+    """Why a human is asked: the guards' reasons, else the holds, else the request's own reason."""
+    reasons = [str(r) for r in _p(event, "reasons", []) if r]
+    if reasons:
+        return "; ".join(reasons)
+    holds = [str(h) for h in _p(event, "holds", []) if h]
+    if holds:
+        return f"held by {', '.join(holds)}"
+    return str(_p(event, "reason") or _p(event, "note") or "a named human decides this step")
+
+
 # type -> (level, title(event), body(event), tab)
 RULES: dict[str, tuple[str, Callable[[DomainEvent], str], Callable[[DomainEvent], str], str]] = {
     E.INCIDENT_DETECTED: (INFO, lambda e: f"New incident on {_p(e, 'service', 'a service')}",
                           lambda e: str(_p(e, "summary") or _p(e, "signature")), "summary"),
     E.SEVERITY_CHANGED: (INFO, lambda e: f"Severity now {_p(e, 'to') or _p(e, 'severity')}",
                          lambda e: str(_p(e, "reason") or _p(e, "severity_reason")), "impact"),
-    E.APPROVAL_REQUESTED: (ACTION, lambda e: f"Approval needed: {_kind_target(e)}",
-                           lambda e: "; ".join(_p(e, "reasons", [])) or
-                           f"held by {', '.join(_p(e, 'holds', []))}", "plan"),
+    E.APPROVAL_REQUESTED: (ACTION, lambda e: f"Approval needed: {_kind_target(e)}", _approval_body, "plan"),
     E.APPROVAL_TIMED_OUT: (WARNING, lambda e: f"Approval timed out: {_kind_target(e)}",
                            lambda e: "nobody decided in time; the incident is escalated, never auto-approved", "plan"),
     E.ACTION_REFUSED: (WARNING, lambda e: f"Refused: {_kind_target(e)}",
@@ -107,7 +116,11 @@ class NotificationHub:
         self.subscribers.append(subscriber)
 
     def publish(self, event: DomainEvent) -> Notice | None:
-        notice = render(event)
+        try:
+            notice = render(event)
+        except Exception as exc:  # noqa: BLE001 - one odd event is skipped, it never blocks the ones after it
+            self.on_error(f"render {event.type} {event.id}", exc)
+            return None
         if notice is None:
             return None
         for sub in self.subscribers:
