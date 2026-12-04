@@ -107,8 +107,12 @@ def test_loki_down_falls_back_to_the_store_and_says_so(db):
     assert "Loki unavailable" in loki.describe_query() and "BreakerOpen" in loki.describe_query()
 
 
+KIND_NAMES = ["SPAN_KIND_UNSPECIFIED", "SPAN_KIND_INTERNAL", "SPAN_KIND_SERVER", "SPAN_KIND_CLIENT"]
+STATUS_NAMES = ["STATUS_CODE_UNSET", "STATUS_CODE_OK", "STATUS_CODE_ERROR"]
+
+
 def tempo_trace(otlp_traces: dict, trace_id: str) -> dict:
-    """Tempo's /api/traces/{id} JSON: 'batches', ids in base64."""
+    """Tempo's /api/traces/{id} JSON, as Tempo 2.6 answers: 'batches', ids in base64, enums by name."""
     batches = []
     for rs in otlp_traces["resourceSpans"]:
         spans = []
@@ -121,7 +125,10 @@ def tempo_trace(otlp_traces: dict, trace_id: str) -> dict:
                     for k in ("traceId", "spanId", "parentSpanId")
                     if sp.get(k)
                 }
-                spans.append({**sp, **b64})
+                enums = {"kind": KIND_NAMES[int(sp.get("kind", 0))]}
+                if (sp.get("status") or {}).get("code") is not None:
+                    enums["status"] = {"code": STATUS_NAMES[int(sp["status"]["code"])]}
+                spans.append({**sp, **b64, **enums})
         if spans:
             batches.append({"resource": rs["resource"], "scopeSpans": [{"spans": spans}]})
     return {"batches": batches}
@@ -150,6 +157,9 @@ def test_tempo_search_fetches_each_trace_and_matches_the_fixture_acl(load_fixtur
     assert queries == ['{ resource.service.name = "payments-api" && status = error }']
     expected = from_otlp_traces(otlp, RUN)
     assert sorted(s.id for s in spans) == sorted(e["id"] for e in expected)  # ids decoded from base64
+    by_id = {e["id"]: e for e in expected}
+    assert all((s.kind, s.status_code) == (by_id[s.id]["kind"], by_id[s.id]["status_code"]) for s in spans)
+    assert any(s.status_code == "ERROR" for s in spans) and any(s.kind == "CLIENT" for s in spans)
     assert {s.trace_id for s in spans} == set(trace_ids)
     assert all(store.get(RUN, s.id) is not None for s in spans)
     one = tempo.trace(RUN, trace_ids[0])
@@ -165,6 +175,18 @@ def test_tempo_down_falls_back_to_the_store(db):
     )
     assert tempo.search(RUN, T0, T1) == []
     assert "Tempo unavailable" in tempo.describe_query()
+
+
+def test_span_enums_by_number_or_by_name():
+    from sardar.adapters.traces.acl import enum_name
+    from sardar.adapters.traces.otlp import SPAN_KIND, STATUS_CODE
+
+    assert enum_name(3, SPAN_KIND, "SPAN_KIND_", "UNSPECIFIED") == "CLIENT"
+    assert enum_name("2", SPAN_KIND, "SPAN_KIND_", "UNSPECIFIED") == "SERVER"
+    assert enum_name("SPAN_KIND_SERVER", SPAN_KIND, "SPAN_KIND_", "UNSPECIFIED") == "SERVER"
+    assert enum_name("STATUS_CODE_ERROR", STATUS_CODE, "STATUS_CODE_", "UNSET") == "ERROR"
+    assert enum_name(None, STATUS_CODE, "STATUS_CODE_", "UNSET") == "UNSET"
+    assert enum_name("bogus", STATUS_CODE, "STATUS_CODE_", "UNSET") == "UNSET"
 
 
 def test_ids_hex_or_base64():
