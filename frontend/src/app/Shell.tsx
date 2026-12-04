@@ -1,24 +1,36 @@
 // Owner: Sagor. App shell: left nav, environment bar (fixture reading, adapters, instance, role), degraded banner.
 import {
   CheckSquare, FlaskConical, GaugeCircle, GraduationCap, LayoutGrid, ListTree, PanelLeftClose, PanelLeftOpen, Server,
-  SlidersHorizontal,
+  SlidersHorizontal, type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { Banner, Tooltip, cx } from "../ui";
+import { Banner, PAGES, Tooltip, cx, type SectionFamily } from "../ui";
 import { usePlatformStatus } from "../features/platform/usePlatformStatus";
 import { ROLES, useRole } from "./role";
 
-const NAV = [
-  { to: "/", label: "Overview", icon: LayoutGrid, end: true },
-  { to: "/incidents", label: "Incidents", icon: ListTree },
-  { to: "/slo", label: "SLO & budget", icon: GaugeCircle },
-  { to: "/scenarios", label: "Scenarios", icon: FlaskConical },
-  { to: "/approvals", label: "Approvals", icon: CheckSquare },
-  { to: "/controls", label: "Controls", icon: SlidersHorizontal },
-  { to: "/learn", label: "Learn", icon: GraduationCap },
-  { to: "/platform", label: "Platform", icon: Server },
-];
+const ICONS: Record<string, LucideIcon> = {
+  "/": LayoutGrid, "/incidents": ListTree, "/slo": GaugeCircle, "/scenarios": FlaskConical,
+  "/approvals": CheckSquare, "/controls": SlidersHorizontal, "/learn": GraduationCap, "/platform": Server,
+};
+
+/**
+ * Nav colour per section family (PAGES[].color). The rail is dark, so it uses the light -border tone of each
+ * family: the base tones are made for white surfaces and would vanish here. Class strings are written out in
+ * full so Tailwind finds them.
+ */
+const NAV_TONE: Record<SectionFamily, { icon: string; strip: string }> = {
+  leaf: { icon: "text-sec-leaf-border", strip: "border-l-sec-leaf-border" },
+  sky: { icon: "text-sec-sky-border", strip: "border-l-sec-sky-border" },
+  teal: { icon: "text-sec-teal-border", strip: "border-l-sec-teal-border" },
+  ochre: { icon: "text-sec-ochre-border", strip: "border-l-sec-ochre-border" },
+  plum: { icon: "text-sec-plum-border", strip: "border-l-sec-plum-border" },
+  indigo: { icon: "text-sec-indigo-border", strip: "border-l-sec-indigo-border" },
+  moss: { icon: "text-sec-moss-border", strip: "border-l-sec-moss-border" },
+  slate: { icon: "text-sec-slate-border", strip: "border-l-sec-slate-border" },
+};
+
+const NAV = PAGES.map((p) => ({ to: p.path, label: p.title, icon: ICONS[p.path] ?? LayoutGrid, end: p.path === "/", tone: NAV_TONE[p.color] }));
 
 function EnvironmentBar() {
   const { role, setRole } = useRole();
@@ -124,7 +136,7 @@ function NavRail() {
         {!collapsed && <span className="truncate">SARDAR OPS AI</span>}
       </div>
       <ul className="m-0 list-none p-0 py-2">
-        {NAV.map(({ to, label, icon: Icon, end }) => {
+        {NAV.map(({ to, label, icon: Icon, end, tone }) => {
           const link = (
             <NavLink
               to={to}
@@ -135,12 +147,12 @@ function NavRail() {
                   "flex h-9 w-full items-center gap-2.5 border-l-2",
                   collapsed ? "justify-center px-0" : "pl-[14px] pr-4",
                   isActive
-                    ? "border-nav-accent bg-nav-surface font-medium text-nav-text-strong"
+                    ? cx(tone.strip, "bg-nav-surface font-medium text-nav-text-strong")
                     : "border-transparent text-nav-text hover:bg-nav-surface hover:text-nav-text-strong",
                 )
               }
             >
-              <Icon size={16} aria-hidden className="shrink-0" />
+              <Icon size={16} aria-hidden className={cx("shrink-0", tone.icon)} />
               {!collapsed && <span className="truncate">{label}</span>}
             </NavLink>
           );
