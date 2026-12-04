@@ -7,13 +7,17 @@ Owner: Sagor.
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
 
 DOMAIN = Path(__file__).resolve().parents[1] / "src" / "sardar" / "domain"
 
-STDLIB_ALLOWLIST = {
-    "__future__", "dataclasses", "enum", "datetime", "typing", "re", "json", "math", "statistics",
-    "hashlib", "collections", "abc", "contextlib", "functools", "itertools", "uuid", "decimal",
+# Any standard-library module is allowed EXCEPT those that do I/O or talk to the outside world:
+# those belong in adapters behind a port (CONTRACTS.md section 1: "sqlite3, subprocess ... nothing").
+STDLIB = set(sys.stdlib_module_names) | {"__future__"}
+FORBIDDEN_STDLIB = {
+    "sqlite3", "subprocess", "socket", "ssl", "http", "urllib", "ftplib", "smtplib", "asyncio",
+    "multiprocessing", "threading", "shutil", "tempfile", "os", "pathlib", "io", "logging", "time",
 }
 
 
@@ -40,7 +44,7 @@ def test_domain_imports_only_stdlib_and_domain():
             top = module.split(".")[0]
             if module == "sardar.domain" or module.startswith("sardar.domain."):
                 continue
-            if top in STDLIB_ALLOWLIST:
+            if top in STDLIB and top not in FORBIDDEN_STDLIB:
                 continue
             violations.append(f"{path.relative_to(DOMAIN.parent)}:{line} imports {module}")
     assert not violations, "domain core must not import adapters/frameworks:\n" + "\n".join(violations)
@@ -51,3 +55,5 @@ def test_checker_catches_a_violation(tmp_path):
     bad.write_text("import sqlite3\nfrom sardar.adapters.store import migrate\nfrom fastapi import APIRouter\n")
     mods = [m for _, m in _imports(bad)]
     assert mods == ["sqlite3", "sardar.adapters.store", "fastapi"]
+    allowed = [m for m in mods if m.split(".")[0] in STDLIB and m.split(".")[0] not in FORBIDDEN_STDLIB]
+    assert allowed == []
