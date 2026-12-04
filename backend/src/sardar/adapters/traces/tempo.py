@@ -28,7 +28,7 @@ from sardar.adapters.traces.acl import from_otlp_traces
 from sardar.domain.types import Span
 
 DEFAULT_URL = "http://localhost:3200"
-LIMIT = 50
+LIMIT = 100  # traces fetched per search; failing traces are searched first
 _HEX = re.compile(r"^[0-9a-fA-F]+$")
 
 
@@ -86,6 +86,7 @@ class TempoTraceQuery:
         self.client = client or httpx.Client(timeout=timeout)
         self.breaker = shared_breaker("traces.tempo")
         self.last_error: str | None = None
+        self.limit_note: str | None = None  # set when the last search was cut at LIMIT
 
     def _json(self, path: str, params: dict | None = None) -> dict:
         r = self.client.get(f"{self.base_url}{path}", params=params)
@@ -118,25 +119,36 @@ class TempoTraceQuery:
         status: str | None = None,
         service: str | None = None,
     ) -> list[Span]:
-        params = {
-            "q": traceql(service, status),
-            "start": int(start.timestamp()),
-            "end": int(end.timestamp()),
-            "limit": LIMIT,
-        }
-        try:
+        def ids(q_status: str | None, limit: int) -> list[str]:
+            params = {"q": traceql(service, q_status), "start": int(start.timestamp()),
+                      "end": int(end.timestamp()), "limit": limit}
             found = self.breaker.call(self._json, "/api/search", params)
+            return [t for t in (hex_id(x.get("traceID"), 16) for x in found.get("traces", []) or []) if t]
+
+        try:
+            # failing traces first, so a sample of a busy window cannot miss them
+            trace_ids = ids(status or "error", LIMIT)
+            cut = len(trace_ids) >= LIMIT
+            if status is None and not cut:
+                rest = [t for t in ids(None, LIMIT) if t not in trace_ids]
+                room = LIMIT - len(trace_ids)
+                cut = len(rest) > room
+                trace_ids += rest[:room]
             spans: list[Span] = []
-            for t in found.get("traces", []) or []:
-                trace_id = hex_id(t.get("traceID"), 16)
-                if trace_id:
-                    spans.extend(self._fetch(run_id, trace_id))
+            for trace_id in trace_ids:
+                spans.extend(self._fetch(run_id, trace_id))
         except (BreakerOpen, httpx.HTTPError, ValueError) as exc:
             self.last_error = f"{type(exc).__name__}: {exc}"
+            self.limit_note = None
             if self.fallback is None:
                 return []
             return self.fallback.search(run_id, start, end, status=status, service=service)
         self.last_error = None
+        self.limit_note = (
+            f"Tempo search was cut at {LIMIT} traces (failing traces first); later traces were not read"
+            if cut
+            else None
+        )
         return spans
 
     def get(self, run_id: str | None, span_id: str) -> Span | None:
@@ -146,4 +158,6 @@ class TempoTraceQuery:
         text = f"TraceQL {traceql(kw.get('service'), kw.get('status'))} @ {self.base_url}"
         if self.last_error:
             text += f" (Tempo unavailable: {self.last_error}; served from the evidence store)"
+        elif self.limit_note:
+            text += f" ({self.limit_note})"
         return text

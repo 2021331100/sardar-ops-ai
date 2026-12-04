@@ -7,6 +7,7 @@ Tables ``corrections`` and ``calibration_runs`` (migrations/20_omi_*). Ids are
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -15,10 +16,15 @@ from sardar.adapters.store.migrate import connect
 from sardar.domain.codec import iso
 from sardar.domain.learn.rules import LearnedRule
 
+log = logging.getLogger(__name__)
+
 
 def _next_id(conn, table: str, prefix: str) -> str:
-    (n,) = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()
-    return f"{prefix}-{n + 1:04d}"
+    """One past the highest id, so a deleted row never makes a new id collide with a kept one."""
+    (n,) = conn.execute(
+        f"SELECT COALESCE(MAX(CAST(SUBSTR(id, {len(prefix) + 2}) AS INTEGER)), 0) FROM {table}"
+    ).fetchone()
+    return f"{prefix}-{int(n) + 1:04d}"
 
 
 class LearningStore:
@@ -69,6 +75,15 @@ class LearningStore:
             conn.close()
         return cid
 
+    def delete_correction(self, correction_id: str) -> None:
+        """Undo add_correction when the review it belongs to could not be recorded."""
+        conn = connect(self.db_path)
+        try:
+            conn.execute("DELETE FROM corrections WHERE id = ?", (correction_id,))
+            conn.commit()
+        finally:
+            conn.close()
+
     def corrections(self) -> list[dict]:
         conn = connect(self.db_path)
         try:
@@ -92,10 +107,24 @@ class LearningStore:
             for r in rows
         ]
 
+    def _parsed_rules(self) -> tuple[list[LearnedRule], list[str]]:
+        rules, problems = [], []
+        for c in self.corrections():
+            if not c["rule"]:
+                continue
+            try:
+                rules.append(LearnedRule.from_dict(c["id"], c["rationale"], c["rule"]))
+            except (ValueError, TypeError, AttributeError) as exc:
+                # one bad stored rule must not stop every attribution; it is skipped and reported
+                log.warning("learned rule %s skipped: %s", c["id"], exc)
+                problems.append(f"learned rule from {c['id']} was skipped: {exc}")
+        return rules, problems
+
     def rules(self) -> list[LearnedRule]:
-        return [
-            LearnedRule.from_dict(c["id"], c["rationale"], c["rule"]) for c in self.corrections() if c["rule"]
-        ]
+        return self._parsed_rules()[0]
+
+    def rule_problems(self) -> list[str]:
+        return self._parsed_rules()[1]
 
     # ------------------------------------------------------------ calibration
     def add_calibration(self, *, seed: int | None, label: str, results: dict, at: datetime) -> str:

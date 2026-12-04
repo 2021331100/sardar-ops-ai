@@ -93,6 +93,32 @@ def _corrected(att: Attribution, c: Correction, rationale: str) -> Attribution:
     )
 
 
+def _record_review(svc, incident, incident_id, event, x_actor, x_role, body, correction_id, att, after) -> None:
+    svc.record(
+        incident_id,
+        event,
+        x_actor,
+        x_role,
+        {
+            "actor": x_actor,
+            "action": body.action,
+            "rationale": body.rationale,
+            "correction_id": correction_id,
+            "rule": body.rule,
+            "before": to_jsonable(att),
+            "after": to_jsonable(after),
+        },
+    )
+    status = incident.status
+    if after.cause is not None and status == Status.NEEDS_REVIEW:
+        svc.transition(incident_id, Status.ATTRIBUTING, "operator named the cause", x_actor, x_role)
+        status = Status.ATTRIBUTING
+    if after.cause is not None and status == Status.ATTRIBUTING:
+        svc.transition(incident_id, Status.ATTRIBUTED, body.rationale, x_actor, x_role)
+    elif after.cause is None and status == Status.ATTRIBUTING:
+        svc.transition(incident_id, Status.NEEDS_REVIEW, body.rationale, x_actor, x_role)
+
+
 @router.post("/incidents/{incident_id}/attribution")
 def review_attribution(incident_id: str, body: ReviewBody, x_role: Role, x_actor: Actor) -> dict:
     require_writable()  # fail closed before anything else (CONTRACTS.md reliability rules)
@@ -138,7 +164,8 @@ def review_attribution(incident_id: str, body: ReviewBody, x_role: Role, x_actor
             LearnedRule.from_dict("COR-check", body.rationale, body.rule)
         except ValueError as exc:
             raise ValidationFailed("Invalid learning rule", detail=str(exc)) from None
-    correction_id = LearningStore(settings().db_path).add_correction(
+    learning = LearningStore(settings().db_path)
+    correction_id = learning.add_correction(
         incident_id=incident_id,
         kind=body.action,
         actor=x_actor,
@@ -149,27 +176,10 @@ def review_attribution(incident_id: str, body: ReviewBody, x_role: Role, x_actor
         rule=body.rule,
         at=clock().now(),
     )
-    svc.record(
-        incident_id,
-        event,
-        x_actor,
-        x_role,
-        {
-            "actor": x_actor,
-            "action": body.action,
-            "rationale": body.rationale,
-            "correction_id": correction_id,
-            "rule": body.rule,
-            "before": to_jsonable(att),
-            "after": to_jsonable(after),
-        },
-    )
-    status = incident.status
-    if after.cause is not None and status == Status.NEEDS_REVIEW:
-        svc.transition(incident_id, Status.ATTRIBUTING, "operator named the cause", x_actor, x_role)
-        status = Status.ATTRIBUTING
-    if after.cause is not None and status == Status.ATTRIBUTING:
-        svc.transition(incident_id, Status.ATTRIBUTED, body.rationale, x_actor, x_role)
-    elif after.cause is None and status == Status.ATTRIBUTING:
-        svc.transition(incident_id, Status.NEEDS_REVIEW, body.rationale, x_actor, x_role)
+    try:
+        _record_review(svc, incident, incident_id, event, x_actor, x_role, body, correction_id, att, after)
+    except BaseException:
+        # the history did not take the review, so its rule must not change later attributions
+        learning.delete_correction(correction_id)
+        raise
     return to_jsonable(after)

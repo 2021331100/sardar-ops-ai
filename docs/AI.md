@@ -22,7 +22,7 @@ Commit messages, PR text, log lines and span attributes are untrusted. They reac
 
 | Decision | Code |
 |---|---|
-| Failure mode from `response_flags` × reporter | `domain/attribution/classify.py` |
+| Failure mode from `response_flags` × reporter; when a mesh limit (UO) starts before the upstream's own 503s, the limit is the mode and the 503s its aftermath (scenario M) | `domain/attribution/classify.py` |
 | Whether a change can cause that mode (mechanism, object, direction) | `domain/attribution/mechanism.py` |
 | Ranking, ruled-out list, decline when evidence is missing | `domain/attribution/rank.py`, `service.py` |
 | What the agent may do: only read tools run; proposals go to a human and the safety chain | `domain/agent/loop.py` |
@@ -49,11 +49,11 @@ No key, an open circuit breaker, a timeout, an outage or a refusal switches to t
 
 | Metric | Value on the organizer fixtures |
 |---|---|
-| Attribution precision | 1.0 |
+| Attribution precision | 1.0 (5 of 5) |
 | Correct abstention rate | 1.0 |
-| Attribution recall | 0.8 |
+| Attribution recall | 0.83 (5 of 6) |
 | Evidence path validity (every cited id opens) | 1.0 |
 
 ## A real limitation, and how it is handled
 
-Recall is 0.8 because of scenario J (a pool limit cut that binds only at peak). In the shipped fixture the overflow exists only in the last three hours, and the traffic peak falls outside them, so the data holds no failure above the baseline: 0.025% of requests fail in the window and 0.026% before it. The platform compares the window with the earlier part of the same series. When the rate is not elevated it does not invent a cause and does not exonerate the mesh either. It declines, ranks the limit cut first as a *latent* candidate by mechanism ("lowers a capacity limit; binds only when load exceeds it"), and explicitly rules out the innocent recent commit. That is the intended trade: a wrong cause leads to a wrong rollback, a decline leads to a human. The declined attribution lists what is missing, and an operator who corrects it can attach a rule (for example "changes from this author starting `hotfix:` are deliberate mitigations", or "this object is never the cause on this service"). The next attribution applies the rule, writes `learning_applied` with the correction id, and the Learn page shows every decision the rule changed.
+Recall is 0.83 because of scenario J (a pool limit cut that binds only at peak). In the shipped fixture the overflow exists only in the last three hours, and the traffic peak falls outside them, so the data holds no failure above the baseline: 0.025% of requests fail in the window and 0.026% before it. The platform compares the window with the earlier part of the same series. When the rate is not elevated it does not invent a cause and does not exonerate the mesh either. It declines, ranks the limit cut first as a *latent* candidate by mechanism ("lowers a capacity limit; binds only when load exceeds it"), and explicitly rules out the innocent recent commit. That is the intended trade: a wrong cause leads to a wrong rollback, a decline leads to a human. The declined attribution lists what is missing, and an operator who corrects it can attach a rule (for example "changes from this author starting `hotfix:` are deliberate mitigations", or "this object is never the cause on this service"). The next attribution applies the rule, writes `learning_applied` with the correction id, and the Learn page shows every decision the rule changed.
