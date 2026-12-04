@@ -202,3 +202,88 @@ def test_correlation_summary_is_in_the_agent_history(env, scenario_A):
     assert steps and steps[0]["payload"]["stage"] == "correlate"
     assert steps[0]["payload"]["result"]["failing_calls"] > 0
     assert len(steps[0]["payload"]["input_digest"]) == 12
+
+
+# ---- agent: trajectory and takeover ---------------------------------------------
+
+
+def agent_stage(svc, repo):
+    from sardar.adapters.reasoning.rules_adapter import RulesReasoning
+    from sardar.adapters.reasoning.wiring import takeover_reason
+    from sardar.app.config import load_yaml
+
+    cfg = load_yaml("agent")
+    return AttributeStage(
+        repo.logs,
+        repo.traces,
+        repo.changes(RUN),
+        reasoning=RulesReasoning(),
+        clock=deps.clock(),
+        budget=cfg["budgets"],
+        allowed_tools=[*cfg["tools"]["read"], *cfg["tools"]["propose"]],
+        stop_reason=lambda i: takeover_reason(deps.store(), i),
+    )
+
+
+def run_with_agent(svc, repo, data):
+    repo.ingest(RUN, data)
+    start, end = parse_ts(data["window"]["start"]), parse_ts(data["window"]["end"])
+    anomaly = Anomaly(
+        RUN,
+        "payments-api",
+        "availability",
+        "availability:payments-api",
+        datetime(2026, 12, 4, tzinfo=UTC),
+        None,
+        {},
+    )
+    incident = svc.open(anomaly, "auto-agent")
+    ctx = PipelineContext(
+        run=ScenarioRun(RUN, "T", None, "corrected", start, end, end), incident=incident, anomaly=anomaly
+    )
+    Pipeline([CorrelateStage(repo.logs, repo.traces), agent_stage(svc, repo)], svc).run(
+        ctx, start_at="correlate"
+    )
+    return incident.id
+
+
+def test_trajectory_shows_every_agent_step(env, scenario_A):
+    client, svc, repo = env
+    inc = run_with_agent(svc, repo, scenario_A)
+    body = client.get(f"/api/incidents/{inc}/trajectory").json()
+    tools = [s["tool"] for s in body["steps"]]
+    assert tools == ["correlate", "list_changes", "query_logs", "propose_attribution"]
+    assert body["taken_over"] is None
+    assert client.get(f"/api/incidents/{inc}").json()["status"] == "ATTRIBUTED"
+
+
+def test_takeover_needs_a_human_is_idempotent_and_stops_the_agent(env, scenario_A):
+    client, svc, repo = env
+    inc = run_with_agent(svc, repo, scenario_A)
+    body = {"reason": "I will drive this one"}
+    assert client.post(f"/api/incidents/{inc}/agent/takeover", json=body, headers=AGENT).status_code == 403
+    first = client.post(f"/api/incidents/{inc}/agent/takeover", json=body, headers=SRE).json()
+    assert first["taken_over"] == "taken over by sre-demo"
+    again = client.post(f"/api/incidents/{inc}/agent/takeover", json=body, headers=SRE).json()
+    assert len(again["steps"]) == len(first["steps"])  # second takeover adds nothing
+    # a later agent run stops before its first step
+    incident = svc.get(inc)
+    stage = agent_stage(svc, repo)
+    run = ScenarioRun(
+        RUN,
+        "T",
+        None,
+        "corrected",
+        parse_ts(scenario_A["window"]["start"]),
+        parse_ts(scenario_A["window"]["end"]),
+        parse_ts(scenario_A["window"]["end"]),
+    )
+    ctx = PipelineContext(run=run, incident=incident, anomaly=None)
+    result = stage.run(ctx)
+    assert not [e for e in result.events if e.type == "agent_step"]
+    assert any("taken over" in u for u in ctx.attribution.unknowns)
+
+
+def test_trajectory_of_unknown_incident_is_not_found(env):
+    client, _, _ = env
+    assert client.get("/api/incidents/INC-9999/trajectory").status_code == 404
