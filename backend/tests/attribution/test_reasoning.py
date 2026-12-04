@@ -166,3 +166,15 @@ def test_default_breaker_is_the_shared_llm_breaker():
     adapter = ClaudeReasoning(CONFIG, client=FakeClient(ConnectionError("down")))
     adapter.complete("narrate", {}, {})
     assert any(b["name"] == "llm" and b["failures"] == 1 for b in breaker_snapshots())
+
+
+def test_agent_autonomy_fails_closed_when_the_policy_cannot_be_read(monkeypatch):
+    from sardar.adapters.reasoning import wiring
+
+    def broken(_services):
+        raise RuntimeError("no such table: autonomy_state")
+
+    monkeypatch.setattr(wiring, "_policy", broken)
+    assert wiring._autonomy(object(), "INC-0001") == "L0"
+    monkeypatch.setattr(wiring, "_policy", lambda _s: None)
+    assert wiring._autonomy(object(), "INC-0001") == "L1"

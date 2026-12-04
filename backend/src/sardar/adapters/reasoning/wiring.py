@@ -14,8 +14,10 @@ from sardar.adapters.logs.evidence import EvidenceRepo
 from sardar.adapters.reasoning.factory import make_reasoning
 from sardar.app.config import REPO_ROOT, load_yaml
 
-# Milon's MetricsQuery adapter; used as soon as it exists, until then attribution runs on traces and logs
-METRICS_QUERY = "sardar.adapters.metrics.query:FixtureMetricsQuery"
+# Milon's per-run metric store (MetricsQuery); without it attribution runs on traces and logs
+METRICS_QUERY = "sardar.adapters.ingest.observe_store:ObserveStore"
+# Ebratul's wiring: its RemediationService holds the live autonomy policy (kill switch, levels, tools)
+REMEDIATION_WIRE = "sardar.adapters.remediation.jobs:wire"
 
 
 def _optional(path: str) -> Any | None:
@@ -35,18 +37,44 @@ def attribution_ports(services: Any) -> dict[str, Any]:
         "logs": repo.logs,
         "traces": repo.traces,
         "changes": repo.changes(),
-        "metrics": metrics_cls(services.store) if metrics_cls is not None else None,
+        "metrics": metrics_cls(services.store.db_path) if metrics_cls is not None else None,
         "config": agent_cfg.get("attribution", {}),
         "reasoning": make_reasoning(choice, agent_cfg.get("reasoning", {}), REPO_ROOT),
         "clock": services.clock,
         "budget": agent_cfg.get("budgets", {}),
         "allowed_tools": allowed_agent_tools(agent_cfg),
         "stop_reason": lambda incident_id: takeover_reason(services.store, incident_id),
+        "autonomy": lambda incident_id: _autonomy(services, incident_id),
     }
 
 
+def _policy(services: Any) -> Any | None:
+    """The live AutonomyPolicy, read when the agent runs (an operator may flip the kill switch)."""
+    wire = _optional(REMEDIATION_WIRE)
+    if wire is None:
+        return None
+    return wire(services).remediation.policy()
+
+
+def _autonomy(services: Any, incident_id: str) -> str:
+    """Effective level before each agent step. The kill switch makes it L0: read tools only.
+
+    If the policy cannot be read, the agent gets L0 too (fail closed), never a guessed level.
+    """
+    try:
+        policy = _policy(services)
+    except Exception:  # policy store unreadable: observe only
+        return "L0"
+    if policy is None:
+        return "L1"
+    return policy.autonomy_for(incident_id).value
+
+
 def allowed_agent_tools(agent_cfg: dict) -> list[str]:
-    """Read and propose tools from config/agent.yaml. Write tools are never offered to the agent."""
+    """Read and propose tools. Write tools are never offered to the agent.
+
+    The kill switch is applied per step through ``_autonomy`` (L0 -> read tools only).
+    """
     tools = agent_cfg.get("tools", {}) or {}
     return [*tools.get("read", []), *tools.get("propose", [])]
 
