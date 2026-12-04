@@ -44,9 +44,24 @@ ASK_TOOL = "ask_operator"
 _PLAN_ARG_SKIP = {"evidence", "reasoning", "incident_id"}
 
 
+# fresh on every call by design; a model that sends a new one each time is still repeating itself
+_NONCE_ARGS = {"idempotency_key", "request_id", "nonce"}
+# what makes two plans the same plan
+_PLAN_CORE = ("action", "target", "ladder_level")
+
+
+def plan_substance(tool: str, args: dict) -> dict:
+    """The part of a proposal that identifies it: action, target and ladder level for a plan."""
+    if tool == "propose_plan" and args.get("action") is not None:
+        core = {k: args[k] for k in _PLAN_CORE if k in args}
+    else:
+        core = {k: v for k, v in args.items() if k not in _NONCE_ARGS}
+    return {"tool": tool, "args": core}
+
+
 def proposal_key(tool: str, args: dict) -> str:
     """Digest of a proposal's substance; the same in this run and when read back from the trajectory."""
-    return plan_digest({"tool": tool, "args": args})
+    return plan_digest(plan_substance(tool, args))
 
 
 def _direct_plan(raw: str) -> bool:
@@ -240,7 +255,7 @@ def run_agent(
                 "evidence": list(parsed.get("evidence") or []),
             }
         if parsed["tool"] in PROPOSE_TOOLS:
-            plan_breach = budget.record_plan({"tool": parsed["tool"], "args": parsed["args"]})
+            plan_breach = budget.record_plan(plan_substance(parsed["tool"], parsed["args"]))
         else:
             plan_breach = budget.record_plan(parsed)
         if plan_breach is not None:
