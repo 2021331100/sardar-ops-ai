@@ -216,6 +216,12 @@ class SqliteRemediationRepo:
             r = conn.execute("SELECT doc_json FROM sagas WHERE action_id = ?", (action_id,)).fetchone()
         return json.loads(r[0]) if r else None
 
+    def sagas_waiting(self) -> list[dict]:
+        """Merged revert PRs whose controller sync a deny window is holding."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT doc_json FROM sagas WHERE status = 'waiting_sync' ORDER BY rowid").fetchall()
+        return [json.loads(r[0]) for r in rows]
+
     def sagas_for(self, incident_id: str) -> list[dict]:
         with self._conn() as conn:
             rows = conn.execute("SELECT doc_json FROM sagas WHERE incident_id = ? ORDER BY rowid",

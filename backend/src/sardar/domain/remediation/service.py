@@ -109,6 +109,7 @@ class RemediationService:
         self.sync = sync
         self.mode = mode or (lambda: "simulated")   # adapters.yaml ports.remediation: simulated | git_pr
         self.trace = trace              # saga.<step> spans (R13), injected by the adapter wiring
+        self._reverts_seen: set[str] = set()   # action ids whose controller revert is already recorded
 
     # ------------------------------------------------------------------ policy
 
@@ -282,11 +283,14 @@ class RemediationService:
         payload = {"action_id": action.id, "plan_id": stored.plan.id, "kind": action.kind, "target": action.target,
                    "args": action.args, "holds": holds, "approver_roles": list(self.config.approver_roles),
                    "timeout_at": now + timedelta(minutes=self.config.approval_timeout_minutes),
-                   "reasons": [d.reason for d in action.gate if d.verdict != ALLOW]}
+                   "reasons": [d.reason for d in action.gate if d.verdict != ALLOW],
+                   "reason": (f"held by {', '.join(holds)}" if holds else
+                              "merging a revert PR needs a named human (L1 for R11)" if action.kind == "open_revert_pr"
+                              else "a named human decides this step")}
         incident = self.command.get(incident_id)
         if transition and incident.status is Status.PLANNING:
             self.command.transition(incident_id, Status.AWAITING_APPROVAL,
-                                    f"{action.kind} needs approval ({', '.join(holds)})", actor, role,
+                                    f"{action.kind} needs approval ({payload['reason']})", actor, role,
                                     extra_events=[(E.APPROVAL_REQUESTED, payload)])
         else:
             self.command.record(incident_id, E.APPROVAL_REQUESTED, actor, role, payload)
@@ -421,6 +425,9 @@ class RemediationService:
             stored, action = self._find_action(row.incident_id, row.action_id)
             self._close_approval(row.action_id, row.incident_id, stored, action, "timed_out", "auto-agent",
                                  AGENT_ROLE, "approval timed out", now)
+            # an open revert PR nobody approved is closed and its branch deleted, as on reject or escalate
+            self._compensate_saga(row.incident_id, action, f"approval timed out after "
+                                  f"{self.config.approval_timeout_minutes} min", "auto-agent", AGENT_ROLE, stored)
             payload = {"action_id": row.action_id, "plan_id": row.plan_id, "requested_at": row.requested_at,
                        "timeout_minutes": self.config.approval_timeout_minutes,
                        "on_timeout": self.config.approval_on_timeout}
@@ -445,9 +452,11 @@ class RemediationService:
             doc = key.result or {}
             if doc.get("kind") not in DIRECT_KINDS or not doc.get("plan_id"):
                 continue
+            if key.action_id in self._reverts_seen:
+                continue
             stored = self.repo.get_plan(doc["plan_id"])
             action = next((a for a in stored.plan.actions if a.id == key.action_id), None) if stored else None
-            if action is None or self._revert_recorded(key.incident_id, action.id):
+            if action is None:
                 continue
             snap = stored.snapshot
             ctx = SafetyContext(sim_now=snap.run.sim_now, changes=snap.changes,
@@ -455,6 +464,10 @@ class RemediationService:
                                 sync_windows=snap.sync_windows)
             due = revert_due(ctx, action, key.created_at, now)
             if due is None:
+                continue
+            # the history is read only once a revert is due, and an action handled once is never read again
+            if self._revert_recorded(key.incident_id, action.id):
+                self._reverts_seen.add(action.id)
                 continue
             cluster = self.clusters.for_run(snap)
             ref, fields = action.args["object_ref"], fields_of(action)
@@ -475,6 +488,7 @@ class RemediationService:
                                f"the bad value", "auto-agent", AGENT_ROLE, stored=stored, first=(E.ACTION_FAILED, payload))
             else:
                 self.command.record(incident.id, E.ACTION_FAILED, "auto-agent", AGENT_ROLE, payload)
+            self._reverts_seen.add(action.id)
             reverted.append(action.id)
         return reverted
 
@@ -691,38 +705,72 @@ class RemediationService:
         return {"outcome": doc["outcome"], "result": to_jsonable(doc), "saga": out.get("saga"), "next": out["next"]}
 
     def _finish_saga(self, cmd: ActionCommand, incident: Incident, stored: StoredPlan, action: Action) -> dict:
-        """Approved: merge -> controller sync confirmed -> VERIFYING (verify runs as for any step)."""
+        """Approved: merge -> controller sync confirmed -> VERIFYING (verify runs as for any step).
+        A deny sync window after the merge is not a failure: the saga waits (`waiting_sync`), the incident
+        stays EXECUTING, and the worker retries the sync once the window has closed (`retry_waiting_syncs`)."""
         saga = self.repo.saga_for_action(action.id)
         row = self.repo.approval(action.id)
         runner = self._saga_runner(incident.id, cmd.actor, cmd.role)
         if incident.status is not Status.EXECUTING:
             self.command.transition(incident.id, Status.EXECUTING, "revert PR approved: merging", cmd.actor, cmd.role)
+        saga["merge_key"], saga["merge_actor"], saga["merge_role"] = cmd.idempotency_key, cmd.actor, cmd.role
         runner.merge_and_sync(saga, action, stored.snapshot, row.approver if row else cmd.actor,
                               row.rationale if row else "")
         self.repo.save_saga(saga, self.clock.now())
+        return self._after_sync(saga, incident.id, stored, action, cmd.idempotency_key, cmd.actor, cmd.role)
+
+    def _after_sync(self, saga: dict, incident_id: str, stored: StoredPlan, action: Action, key: str,
+                    actor: str, role: str) -> dict:
         sync = next(st for st in saga["steps"] if st["name"] == "sync")
-        doc = {"action_id": action.id, "outcome": "applied" if saga["status"] == "verifying" else "failed",
+        outcome = {"verifying": "applied", "waiting_sync": "waiting_sync"}.get(saga["status"], "failed")
+        doc = {"action_id": action.id, "outcome": outcome,
                "before": {"object_ref": action.target, "fields": {f["field"]: f["from_value"] for f in action.args["fields"]}},
                "after": {"object_ref": action.target, "fields": sync["detail"].get("live") or {}},
                "message": sync["detail"].get("how") or saga.get("reason") or sync["detail"].get("reason", ""),
-               "idempotency_key": cmd.idempotency_key, "plan_id": stored.plan.id, "kind": action.kind,
-               "target": action.target, "args": action.args, "actor": cmd.actor, "role": cmd.role,
+               "idempotency_key": key, "plan_id": stored.plan.id, "kind": action.kind,
+               "target": action.target, "args": action.args, "actor": actor, "role": role,
                "at": self.clock.now(), "saga_id": saga["id"], "merge_sha": (saga.get("pr") or {}).get("merge_sha")}
-        if saga["status"] != "verifying":
-            self.command.record(incident.id, E.ACTION_FAILED, cmd.actor, cmd.role, doc)
-            self.repo.finish_key(cmd.idempotency_key, to_jsonable(doc), self._last_event_id(incident.id))
+        if outcome == "waiting_sync":
+            self.repo.finish_key(key, to_jsonable(doc), self._last_event_id(incident_id))
+            return {"outcome": "waiting_sync", "result": to_jsonable(doc), "saga": saga}
+        if outcome == "failed":
+            self.command.record(incident_id, E.ACTION_FAILED, actor, role, doc)
+            self.repo.finish_key(key, to_jsonable(doc), self._last_event_id(incident_id))
             why = saga.get("reason") or sync["detail"].get("reason") or saga["status"]
-            self._escalate(incident.id, f"revert PR did not reach the cluster: {why}", cmd.actor, cmd.role,
-                           stored=stored)
+            self._escalate(incident_id, f"revert PR did not reach the cluster: {why}", actor, role, stored=stored)
             return {"outcome": "failed", "result": to_jsonable(doc), "saga": saga}
-        self.command.record(incident.id, E.ACTION_EXECUTED, cmd.actor, cmd.role, doc)
-        first_event = self._last_event_id(incident.id)
-        self.repo.finish_key(cmd.idempotency_key, to_jsonable(doc), first_event)
-        self.command.transition(incident.id, Status.VERIFYING, "revert merged and synced; verifying recovery",
-                                cmd.actor, cmd.role,
-                                outbox=[{"id": f"verify-{cmd.idempotency_key}", "topic": "verify",
-                                         "payload": {"incident_id": incident.id, "plan_id": stored.plan.id}}])
+        self.command.record(incident_id, E.ACTION_EXECUTED, actor, role, doc)
+        first_event = self._last_event_id(incident_id)
+        self.repo.finish_key(key, to_jsonable(doc), first_event)
+        if self.command.get(incident_id).status is Status.EXECUTING:
+            self.command.transition(incident_id, Status.VERIFYING, "revert merged and synced; verifying recovery",
+                                    actor, role,
+                                    outbox=[{"id": f"verify-{key}", "topic": "verify",
+                                             "payload": {"incident_id": incident_id, "plan_id": stored.plan.id}}])
         return {"outcome": "applied", "result": to_jsonable(doc), "event_id": first_event, "saga": saga}
+
+    def retry_waiting_syncs(self, now: datetime | None = None) -> list[str]:
+        """Worker tick: a merged revert PR that a deny sync window held is synced once the window has closed.
+        The run's clock is sim_now plus the wall time since the merge (as for controller reverts)."""
+        now = now or self.clock.now()
+        moved = []
+        for saga in self.repo.sagas_waiting():
+            stored = self.repo.get_plan(saga["plan_id"])
+            action = next((a for a in stored.plan.actions if a.id == saga["action_id"]), None) if stored else None
+            if action is None or not saga.get("merge_key"):
+                continue
+            merged_at = datetime.fromisoformat(next(st for st in saga["steps"] if st["name"] == "merge")["at"])
+            run = stored.snapshot.run
+            clock = run.sim_now + max(timedelta(0), now - merged_at)
+            snapshot = dataclasses.replace(stored.snapshot, run=dataclasses.replace(run, sim_now=clock))
+            actor, role = saga.get("merge_actor") or "auto-agent", saga.get("merge_role") or AGENT_ROLE
+            self._saga_runner(saga["incident_id"], actor, role).sync(saga, action, snapshot)
+            if saga["status"] == "waiting_sync":
+                continue
+            self.repo.save_saga(saga, self.clock.now())
+            self._after_sync(saga, saga["incident_id"], stored, action, saga["merge_key"], actor, role)
+            moved.append(saga["id"])
+        return moved
 
     def _compensate_saga(self, incident_id: str, action: Action, reason: str, actor: str, role: str,
                          stored: StoredPlan) -> None:

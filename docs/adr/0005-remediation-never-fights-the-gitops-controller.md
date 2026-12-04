@@ -46,12 +46,16 @@ There are two more constraints:
    - `sync` waits for the controller and confirms the live value against Git:
      - Argo CD self-heal: applied at once.
      - Flux: reconcile requested. The record says that an out-of-band fix would have been reverted at the next interval.
-     - Deny window: the step waits, and the incident is escalated with the window's end time.
+     - Deny window: the merged PR waits (`waiting_sync`) and nothing is compensated, because main already holds the fix. The incident stays EXECUTING. A worker tick moves the run's clock on from the merge and retries the sync. Once the window has closed, the sync is confirmed and the incident moves to VERIFYING.
    - Each step is a `saga_step` event and a `saga.<step>` span.
-5. **Compensations run in reverse order** on any failure, rejection or escalation:
+5. **Compensations run in reverse order** on any failure, rejection, escalation or approval timeout:
    - `sync → resync`
    - `merge → revert_merge`: a revert commit on main. History is never rewritten.
    - `open_pr → close_pr`: the PR is closed and the branch deleted.
+
+   - `resync` runs after `revert_merge`, so the controller applies the reverted Git. It also runs when a sync failed part-way after the merge.
+   - A CI or sync step that raises is compensated like one that fails.
+   - Git sequences on one run's repository hold a per-run lock, because two API instances and the worker share it.
 
    `saga_compensated` lists what ran. A compensation that fails is recorded, and the rest still run.
 6. **A metastable state is answered by shedding load, not by the same revert.**

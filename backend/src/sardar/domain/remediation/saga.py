@@ -103,8 +103,12 @@ class GitRevertSaga:
         saga["pr"] = pr
         self.mark(saga, "open_pr", "done", branch=pr["branch"], base=pr["base"][:7], head=pr["head"][:7],
                   repo=repo.get("path"), title=pr["title"])
-        with self._span(saga, "ci"):
-            checks = self.git.ci(saga["run_id"], pr, spec)
+        try:
+            with self._span(saga, "ci"):
+                checks = self.git.ci(saga["run_id"], pr, spec)
+        except Exception as exc:  # noqa: BLE001 - CI that cannot run is a failed check, never a crash
+            self.mark(saga, "ci", "failed", error=str(exc))
+            return self.compensate(saga, f"CI could not run: {exc}")
         saga["checks"] = checks
         failed = [c for c in checks if not c["ok"]]
         if failed:
@@ -127,10 +131,23 @@ class GitRevertSaga:
             return self.compensate(saga, f"merge failed: {exc}")
         saga["pr"] = {**saga["pr"], "merge_sha": merged["merge_sha"], "state": "merged"}
         self.mark(saga, "merge", "done", merge_sha=merged["merge_sha"][:7])
-        with self._span(saga, "sync"):
-            result = self.sync_port.sync(snapshot, spec, merged["merge_sha"])
+        return self.sync(saga, action, snapshot)
+
+    def sync(self, saga: dict, action: Any, snapshot: Any) -> dict:
+        """Ask the controller to apply the merged revision and confirm the live value. A deny window leaves
+        the saga in `waiting_sync` (the merge stays; nothing is compensated) and the worker calls this
+        again with the run's clock moved on; a sync that raises or does not confirm is compensated."""
+        spec = pr_spec(action)
+        was_waiting = saga.get("status") == "waiting_sync"
+        try:
+            with self._span(saga, "sync"):
+                result = self.sync_port.sync(snapshot, spec, saga["pr"]["merge_sha"])
+        except Exception as exc:  # noqa: BLE001 - after a merge, a crash here must still compensate
+            self.mark(saga, "sync", "failed", error=str(exc))
+            return self.compensate(saga, f"sync failed: {exc}", snapshot, spec)
         if result.get("deferred"):
-            self.mark(saga, "sync", "waiting", **{k: v for k, v in result.items() if k != "ok"})
+            if not was_waiting:   # one saga_step per state change, not one per worker tick
+                self.mark(saga, "sync", "waiting", **{k: v for k, v in result.items() if k != "ok"})
             saga["status"] = "waiting_sync"
             return saga
         if not result.get("ok"):
@@ -149,12 +166,19 @@ class GitRevertSaga:
     # ------------------------------------------------------------------ compensation
     def compensate(self, saga: dict, reason: str, snapshot: Any = None, spec: dict | None = None) -> dict:
         ran = []
+        merged = step(saga, "merge")["status"] == "done"
+        todo = []
         for s in reversed(saga["steps"]):
             comp = COMPENSATION.get(s["name"])
-            if comp is None or s["status"] != "done":
+            # a sync that failed part-way may have written some fields: resync whenever the merge landed
+            if comp is None or not (s["status"] == "done" or (comp == "resync" and merged and s["status"] == "failed")):
                 continue
             if comp == "resync" and (snapshot is None or spec is None):
                 continue
+            todo.append((s, comp))
+        # the controller applies Git again only after the merge is reverted, so resync runs after revert_merge
+        todo.sort(key=lambda t: {"revert_merge": 0, "resync": 1, "close_pr": 2}[t[1]])
+        for s, comp in todo:
             try:
                 with self._span(saga, comp):
                     if comp == "resync":

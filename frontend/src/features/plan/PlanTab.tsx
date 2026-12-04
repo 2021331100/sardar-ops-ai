@@ -625,6 +625,14 @@ function OutcomeBanner({ last }: { last: LastRun }) {
       </Banner>
     );
   }
+  if (out.outcome === "waiting_sync") {
+    return (
+      <Banner tone="warning" title="Revert PR merged; the controller syncs it when the deny window closes">
+        {doc?.message}. {keyLine}. Main holds the fix now; nothing is compensated. The worker retries the sync
+        and moves the incident to verification once the window is over.
+      </Banner>
+    );
+  }
   if (out.outcome === "failed") {
     return (
       <Banner tone="danger" title={`${action.kind} failed; incident escalated`}>
