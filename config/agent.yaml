@@ -12,7 +12,7 @@ reasoning:
       heavy: claude-sonnet-5-5       # attribute, assess_intent, narrate
       light: claude-haiku-5-5        # classify_log
     timeout_seconds: 30
-    max_output_tokens: 2048
+    max_output_tokens: 16000     # adaptive thinking counts toward this limit
   fault:
     file: pset_final/fixtures/agentic/llm-faults.json
 
