@@ -26,12 +26,11 @@ os.environ.pop("ANTHROPIC_API_KEY", None)  # no key: the rules decide, and the m
 TMP = tempfile.mkdtemp()
 os.environ["SARDAR_DB"] = os.path.join(TMP, "boot.db")
 
-from fastapi.testclient import TestClient  # noqa: E402
-
-from sardar.adapters.store.migrate import migrate  # noqa: E402
-from sardar.app import config, deps  # noqa: E402
-from sardar.app.main import create_app  # noqa: E402
-from sardar.app.worker import BUILTIN_HANDLERS, Worker  # noqa: E402
+from fastapi.testclient import TestClient
+from sardar.adapters.store.migrate import migrate
+from sardar.app import config, deps
+from sardar.app.main import create_app
+from sardar.app.worker import BUILTIN_HANDLERS, Worker
 
 SRE = {"X-Role": "sre", "X-Actor": "sre-evidence"}
 SCENARIOS = ["A", "B", "E", "H", "I", "J", "K", "L", "M", "N", "P", "Q",
@@ -159,7 +158,7 @@ def section_tests() -> None:
              "tests/attribution/test_claude_sdk_wire.py", "tests/attribution/test_live_adapters.py"]
     for f in files:
         p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f],
-                           cwd=ROOT / "backend", capture_output=True, text=True)
+                           check=False, cwd=ROOT / "backend", capture_output=True, text=True)
         last = [x for x in p.stdout.strip().splitlines() if x.strip()][-1] if p.stdout.strip() else p.stderr[-200:]
         say(f"{f}: {short(last, 120)}")
 
@@ -184,7 +183,8 @@ def section_live() -> None:
 
 
 def main() -> None:
-    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], check=False, cwd=ROOT,
+                            capture_output=True, text=True)
     say("# Omi evidence: Correlate, Attribute, Learn, guardrails")
     say(f"generated {datetime.now(UTC).isoformat(timespec='seconds')} at commit {commit.stdout.strip()}; "
         f"{platform.system()} {platform.release()}; Python {platform.python_version()}")
