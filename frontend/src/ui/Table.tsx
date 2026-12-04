@@ -1,7 +1,10 @@
-import { Fragment, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ChevronRight, ChevronsUpDown } from "lucide-react";
 import { cx } from "./lib/cx";
 import { Empty } from "./Empty";
+
+/** How long a flashed row stays highlighted; a step-by-step replay moves on at the same pace. */
+export const ROW_FLASH_MS = 2000;
 
 export type SortValue = string | number | boolean | Date | null | undefined;
 
@@ -41,6 +44,9 @@ export interface TableProps<T> {
   defaultExpanded?: string[];
   /** Highlights one row, e.g. the one open in a drawer. */
   selectedKey?: string;
+  /** Scrolls this row into view and highlights it for ROW_FLASH_MS each time the key changes, e.g. the
+   * step a replay just moved to. */
+  flashKey?: string;
   /** Accessible name for the table. */
   label?: string;
   className?: string;
@@ -74,11 +80,23 @@ export function Table<T>({
   renderExpanded,
   defaultExpanded,
   selectedKey,
+  flashKey,
   label,
   className,
 }: TableProps<T>) {
   const [sort, setSort] = useState<SortState | undefined>(defaultSort);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(defaultExpanded));
+  const [flashing, setFlashing] = useState<string | undefined>();
+  const rowEls = useRef(new Map<string, HTMLTableRowElement>());
+
+  useEffect(() => {
+    if (flashKey === undefined) return;
+    setFlashing(flashKey);
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    rowEls.current.get(flashKey)?.scrollIntoView?.({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+    const timer = window.setTimeout(() => setFlashing(undefined), ROW_FLASH_MS);
+    return () => window.clearTimeout(timer);
+  }, [flashKey]);
 
   const sorted = useMemo(() => {
     const col = sort && columns.find((c) => c.id === sort.id);
@@ -181,6 +199,10 @@ export function Table<T>({
               return (
                 <Fragment key={key}>
                   <tr
+                    ref={(el) => {
+                      if (el) rowEls.current.set(key, el);
+                      else rowEls.current.delete(key);
+                    }}
                     onClick={clickable ? () => onRowClick!(row) : undefined}
                     onKeyDown={clickable ? (e) => onRowKey(e, row) : undefined}
                     tabIndex={clickable ? 0 : undefined}
@@ -189,7 +211,9 @@ export function Table<T>({
                       "h-[var(--row-height)] transition-colors duration-150",
                       clickable ? "cursor-pointer hover:bg-accent-soft" : "hover:bg-surface-2",
                       selectedKey === key && "bg-accent-soft hover:bg-accent-soft",
+                      flashing === key && "row-flash",
                     )}
+                    style={flashing === key ? ({ "--row-flash-ms": `${ROW_FLASH_MS}ms` } as CSSProperties) : undefined}
                   >
                     {renderExpanded && (
                       <td className="w-10 border-b border-border pl-2">

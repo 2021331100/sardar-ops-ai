@@ -18,7 +18,7 @@ export type {
   ApprovalValue,
 } from "./Badge";
 
-export { Table } from "./Table";
+export { ROW_FLASH_MS, Table } from "./Table";
 export type { Column, TableProps, SortState, SortValue } from "./Table";
 
 export { KeyValue } from "./KeyValue";

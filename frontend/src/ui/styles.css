@@ -42,6 +42,35 @@ body {
   }
 }
 
+/* Table flashKey: the row a replay just moved to. An accent bar and a tint that hold, then fade out,
+   over --row-flash-ms (ROW_FLASH_MS in Table.tsx); no glow. Reduced motion skips straight to the end. */
+@keyframes row-flash {
+  0%,
+  60% {
+    background-color: var(--accent-soft-hover);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+@keyframes row-flash-edge {
+  0%,
+  60% {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  to {
+    box-shadow: inset 3px 0 0 transparent;
+  }
+}
+.row-flash > td {
+  animation: row-flash var(--row-flash-ms, 2000ms) ease-out;
+}
+.row-flash > td:first-child {
+  animation:
+    row-flash var(--row-flash-ms, 2000ms) ease-out,
+    row-flash-edge var(--row-flash-ms, 2000ms) ease-out;
+}
+
 ::selection {
   background: var(--accent-soft);
   color: var(--text);

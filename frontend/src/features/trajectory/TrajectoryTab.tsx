@@ -1,6 +1,6 @@
 // Owner: Omi. Agent tab: every step the bounded agent took (tool, arguments, digests, guards, tokens),
 // every guardrail that fired with the raw model output kept, and a human takeover (R15, R16).
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../api/client";
 import {
   Badge,
@@ -11,6 +11,7 @@ import {
   KeyValue,
   Mono,
   Panel,
+  ROW_FLASH_MS,
   Skeleton,
   Stat,
   Table,
@@ -84,10 +85,29 @@ export default function TrajectoryTab({ incidentId }: { incidentId: string }) {
   const t = useTrajectory(incidentId);
   const [asking, setAsking] = useState(false);
   const [cursor, setCursor] = useState<number | null>(null); // null: show all; n: replay up to step index n
+  const [playing, setPlaying] = useState(false); // the replay moves on by itself, one step every ROW_FLASH_MS
   const takeover = useWrite(
     (reason: string) => api.post(`/incidents/${incidentId}/agent/takeover`, { reason }),
     incidentId,
   );
+
+  const count = t.data?.steps.length ?? 0;
+  const atEnd = cursor !== null && cursor >= count - 1;
+  const running = playing && cursor !== null && !atEnd;
+  useEffect(() => {
+    if (!running) return;
+    // Each step stays highlighted for ROW_FLASH_MS, then the replay moves to the next one.
+    const timer = window.setTimeout(() => setCursor((c) => (c === null ? c : c + 1)), ROW_FLASH_MS);
+    return () => window.clearTimeout(timer);
+  }, [running, cursor]);
+  const goTo = (n: number | null) => {
+    setPlaying(false); // a manual move pauses the replay
+    setCursor(n);
+  };
+  const play = (from: number) => {
+    setCursor(from);
+    setPlaying(true);
+  };
 
   if (t.isLoading) return <Skeleton variant="rows" count={6} label="Loading the trajectory" />;
   const loadErr = errorText(t.error);
@@ -133,22 +153,34 @@ export default function TrajectoryTab({ incidentId }: { incidentId: string }) {
 
       <Panel
         title="Steps"
-        description={cursor === null ? undefined : `Replay: step ${cursor + 1} of ${steps.length}`}
+        description={
+          cursor === null
+            ? undefined
+            : `Replay: step ${cursor + 1} of ${steps.length}${running ? `, next in ${ROW_FLASH_MS / 1000} s` : atEnd ? ", finished" : ", paused"}`
+        }
         actions={
           cursor === null ? (
-            <Button size="sm" variant="secondary" onClick={() => setCursor(0)} disabledReason={steps.length ? undefined : "No steps to replay"}>
+            <Button size="sm" variant="secondary" onClick={() => play(0)} disabledReason={steps.length ? undefined : "No steps to replay"}>
               Replay step by step
             </Button>
           ) : (
             <div className="flex gap-2">
-              <Button size="sm" variant="secondary" onClick={() => setCursor(cursor - 1)} disabledReason={cursor === 0 ? "First step" : undefined}>
+              {running ? (
+                <Button size="sm" variant="secondary" onClick={() => setPlaying(false)}>
+                  Pause
+                </Button>
+              ) : (
+                <Button size="sm" variant="secondary" onClick={() => play(atEnd ? 0 : cursor)}>
+                  {atEnd ? "Replay again" : "Play"}
+                </Button>
+              )}
+              <Button size="sm" variant="secondary" onClick={() => goTo(cursor - 1)} disabledReason={cursor === 0 ? "First step" : undefined}>
                 Previous
               </Button>
-              <Button size="sm" variant="primary" onClick={() => setCursor(cursor + 1)}
-                disabledReason={cursor >= steps.length - 1 ? "Last step" : undefined}>
+              <Button size="sm" variant="primary" onClick={() => goTo(cursor + 1)} disabledReason={atEnd ? "Last step" : undefined}>
                 Next step
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setCursor(null)}>
+              <Button size="sm" variant="ghost" onClick={() => goTo(null)}>
                 Show all
               </Button>
             </div>
@@ -161,7 +193,9 @@ export default function TrajectoryTab({ incidentId }: { incidentId: string }) {
           rows={cursor === null ? steps : steps.slice(0, cursor + 1)}
           rowKey={(s) => s.event_id}
           renderExpanded={(s) => <StepDetail s={s} />}
-          selectedKey={cursor === null ? undefined : steps[cursor]?.event_id}          empty={<Empty title="The agent has not run for this incident" hint="Steps appear while the incident is attributed." />}
+          selectedKey={cursor === null ? undefined : steps[cursor]?.event_id}
+          flashKey={cursor === null ? undefined : steps[cursor]?.event_id}
+          empty={<Empty title="The agent has not run for this incident" hint="Steps appear while the incident is attributed." />}
           columns={[
             { id: "n", header: "#", numeric: true, cell: (s) => steps.indexOf(s) + 1 },
             {
