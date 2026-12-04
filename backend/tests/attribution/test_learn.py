@@ -163,3 +163,16 @@ def test_review_is_markdown_from_the_record(env, scenario_A):
         assert section in text
     assert "cause_attributed" in text
     assert client.get("/api/incidents/INC-9999/review").status_code == 404
+
+
+def test_learn_stage_states_what_is_open_and_writes_nothing(env, scenario_A):
+    from sardar.domain.learn.stage import LearnStage
+
+    client, svc, repo, learning = env
+    inc = run_incident(svc, repo, learning, scenario_A, "RUN-0001", "payments-api")
+    before = client.get(f"/api/history/{inc}").json()
+    ctx = PipelineContext(run=None, incident=svc.get(inc), anomaly=None, attribution=svc.get(inc).attribution)
+    out = LearnStage().run(ctx)
+    assert out.proceed and out.events == []
+    assert "review unconfirmed" in out.reason and f"/incidents/{inc}/review" in out.reason
+    assert client.get(f"/api/history/{inc}").json() == before
