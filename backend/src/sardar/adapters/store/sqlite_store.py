@@ -145,6 +145,7 @@ class SqliteStore:
         """True when the store can be read and the write lock can be taken (fail-closed check, R17)."""
         try:
             with self._conn() as conn:
+                conn.execute("PRAGMA busy_timeout=500")  # a probe must answer fast, not wait 5 s for the lock
                 conn.execute("SELECT 1 FROM events LIMIT 1").fetchall()
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute("ROLLBACK")

@@ -5,7 +5,7 @@ BIN     := $(VENV)/bin
 DB      ?= data/sardar.db
 export PYTHONPATH := backend/src
 
-.PHONY: setup venv fixtures migrate api api-8001 api-8002 worker lb web test lint gen-api reset kill-8001
+.PHONY: setup venv fixtures migrate api api-8001 api-8002 worker lb web test lint gen-api reset kill-8001 kill-worker chaos-db-lock test-chaos
 
 setup: venv fixtures migrate  ## venv + deps + fixtures + migrations (+ npm install when frontend/ exists)
 	@if [ -f frontend/package.json ]; then cd frontend && npm install; fi
@@ -56,3 +56,12 @@ reset:  ## wipe local data (events, incidents) and re-migrate
 
 kill-8001:  ## R17 demo: kill one API instance
 	-pkill -f 'uvicorn sardar.app.main:app --port 8001'
+
+kill-worker:  ## R17 demo: SIGKILL the worker mid-job; `make worker` again takes the job over after its lease
+	-pkill -9 -f 'python -m sardar.app.worker'
+
+chaos-db-lock:  ## fail-closed demo (14C): hold the DB write lock; writes get DEGRADED_READ_ONLY, reads work
+	$(BIN)/python infra/hold_db_lock.py $(DB) $(HOLD)
+
+test-chaos:  ## real-process drills: worker killed mid-job, store lock, missing migrations
+	cd backend && .venv/bin/pytest tests/core/test_chaos.py -v

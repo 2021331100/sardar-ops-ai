@@ -1,7 +1,13 @@
-"""Platform health (R17, R13). Owner: Sagor.
+"""Platform health (R17, R13, statement §14A/§14C). Owner: Sagor.
 
-/health = process alive. /ready = dependencies usable (DB read/write, migrations applied; worker heartbeat
-and breaker states are added in step 4). nginx uses /api/ready to route around an unhealthy instance.
+- /health: the process is alive (liveness).
+- /ready: this instance can serve. 503 only when the store cannot be read and written or migrations are
+  pending, because then nothing this instance answers is trustworthy. A stopped worker or an open breaker
+  does NOT make the instance unready (statement §14A: "if the worker is stopped, the API stays up and the
+  incident list stays readable"; both instances share the worker, so failing readiness on it would take
+  the whole API down). Those show up in `degraded` instead.
+- nginx (infra/nginx.conf) drops an instance that errors or returns 502/503 and retries the request on the
+  other one.
 """
 
 from __future__ import annotations
@@ -12,6 +18,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
+from sardar.adapters.resilience import breaker_snapshots
 from sardar.adapters.store.migrate import pending
 from sardar.app.config import settings
 from sardar.app.deps import adapter_choices, fixture_reading, store, worker_settings
@@ -24,27 +31,23 @@ def health() -> dict:
     return {"status": "alive", "instance": settings().instance}
 
 
-def _db_check() -> tuple[bool, str]:
+def _db_check() -> tuple[bool, bool, str]:
+    """(readable, writable, note)."""
     s = settings()
     try:
         missing = pending(s.db_path)
         if missing:
-            return False, f"migrations pending: {', '.join(missing)}"
+            return False, False, f"migrations pending: {', '.join(missing)}"
         conn = sqlite3.connect(str(s.db_path), timeout=2.0)
         try:
             conn.execute("SELECT 1 FROM events LIMIT 1").fetchall()
         finally:
             conn.close()
-        return True, "ok"
     except Exception as exc:  # report, never crash the probe
-        return False, f"db error: {exc}"
-
-
-@router.get("/ready")
-def ready() -> JSONResponse:
-    ok, db = _db_check()
-    body = {"ready": ok, "instance": settings().instance, "checks": {"db": db}, "degraded": []}
-    return JSONResponse(status_code=200 if ok else 503, content=body)
+        return False, False, f"db error: {exc}"
+    if not store().healthy():
+        return True, False, "read-only: the store cannot take a write lock"
+    return True, True, "ok"
 
 
 def _worker_and_queue(db_ok: bool) -> tuple[dict, dict]:
@@ -60,19 +63,50 @@ def _worker_and_queue(db_ok: bool) -> tuple[dict, dict]:
         age = (datetime.now(UTC) - beat["beat_at"]).total_seconds()
         worker = {"alive": age <= stale_after, "instance": beat["instance"], "heartbeat_age_seconds": round(age, 1),
                   "stale_after_seconds": stale_after, "topics": beat["info"].get("topics", [])}
+        if not worker["alive"]:
+            worker["reason"] = f"last heartbeat {round(age)} s ago"
     return worker, s.queue_stats()
+
+
+def _degraded(writable: bool, worker: dict, breakers: list[dict]) -> list[str]:
+    out = []
+    if not writable:
+        out.append("store_read_only")
+    if not worker.get("alive"):
+        out.append("worker")
+    out += [b["name"] for b in breakers if b["state"] != "closed"]
+    return out
+
+
+@router.get("/ready")
+def ready() -> JSONResponse:
+    readable, writable, db = _db_check()
+    worker, _ = _worker_and_queue(readable)
+    breakers = breaker_snapshots()
+    body = {
+        "ready": readable,
+        "instance": settings().instance,
+        "checks": {"db": db, "worker": "alive" if worker.get("alive") else worker.get("reason", "down")},
+        "degraded": _degraded(writable, worker, breakers),
+        "read_only": readable and not writable,
+    }
+    return JSONResponse(status_code=200 if readable else 503, content=body)
 
 
 @router.get("/platform/status")
 def platform_status() -> dict:
-    ok, db = _db_check()
-    worker, queue = _worker_and_queue(ok)
+    readable, writable, db = _db_check()
+    worker, queue = _worker_and_queue(readable)
+    breakers = breaker_snapshots()
     return {
         "instance": settings().instance,
         "db": db,
-        "ready": ok,
+        "ready": readable,
+        "read_only": readable and not writable,
+        "degraded": _degraded(writable, worker, breakers),
         "adapters": adapter_choices(),
         "fixture_reading": fixture_reading(),
         "worker": worker,
         "queue": queue,
+        "breakers": breakers,
     }

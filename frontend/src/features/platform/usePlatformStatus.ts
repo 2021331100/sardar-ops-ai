@@ -8,6 +8,12 @@ export interface PlatformStatus {
   db: string;
   adapters: Record<string, string>;
   fixture_reading: string;
+  read_only?: boolean;
+  /** "store_read_only", "worker", or the name of an open circuit breaker */
+  degraded?: string[];
+  worker?: { alive: boolean; reason?: string; heartbeat_age_seconds?: number };
+  queue?: { depth: number; oldest_age_seconds: number; dead_letters: number };
+  breakers?: { name: string; state: string; failures: number }[];
 }
 
 export const usePlatformStatus = () =>

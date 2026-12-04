@@ -12,9 +12,9 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, Query
 from pydantic import BaseModel, Field
 
-from sardar.app.deps import incident_command, store
+from sardar.app.deps import incident_command, require_writable, store
 from sardar.domain.codec import to_jsonable
-from sardar.domain.errors import DegradedReadOnly, ForbiddenRole, NotFound, ValidationFailed
+from sardar.domain.errors import ForbiddenRole, NotFound, ValidationFailed
 from sardar.domain.incidents import HUMAN_ROLES, event_category, incident_to_doc
 from sardar.domain.types import Severity, Status
 
@@ -43,9 +43,7 @@ def _require_human(role: str, action: str) -> None:
         )
 
 
-def _require_writable() -> None:
-    if not store().healthy():
-        raise DegradedReadOnly("Store unavailable: writes are disabled", detail="reads still work; retry later")
+_require_writable = require_writable  # shared fail-closed guard (app/deps.py)
 
 
 @router.get("/incidents")
