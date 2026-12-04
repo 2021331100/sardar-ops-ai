@@ -24,6 +24,7 @@ import {
 import {
   HUMAN_ROLES,
   errorInfo,
+  int,
   pct,
   useHistory,
   useIncident,
@@ -92,13 +93,14 @@ export default function VerifyTab({ incidentId }: { incidentId: string }) {
             </>
           )}
           {typeof resolved?.payload?.budget_consumed === "number" && (
-            <> · error budget consumed {pct(resolved.payload.budget_consumed, 1)}</>
+            <> · {budgetSpent(resolved.payload.budget_consumed, inc.sli?.budget_total)}</>
           )}
         </Banner>
       )}
       <ErrorBanner title="Verification not run" error={verify.error} />
 
       <Panel
+        tone={inc.verification ? (recovered ? "ok" : "sev1") : undefined}
         title="Verification"
         description="Cause removed and symptom resolved are checked separately"
         actions={
@@ -272,7 +274,7 @@ function EvidenceBundle({ event, incidentId }: { event: HistoryEvent; incidentId
   const actions: BundleAction[] = b.actions ?? [];
   const cause = b.attribution?.cause;
   return (
-    <Panel title="Escalation evidence bundle" description={<Timestamp value={event.ts} />}>
+    <Panel tone="sev1" title="Escalation evidence bundle" description={<Timestamp value={event.ts} />}>
       <div className="flex flex-col gap-3">
         <KeyValue
           items={[
@@ -330,4 +332,10 @@ function EvidenceBundle({ event, incidentId }: { event: HistoryEvent; incidentId
       </div>
     </Panel>
   );
+}
+
+/** budget_consumed is a count of bad requests: "4,260 bad requests charged to the error budget (1.6% of 259,200)". */
+function budgetSpent(consumed: number, total?: number): string {
+  const share = total ? ` (${pct(consumed / total, 1)} of ${int(total)})` : "";
+  return `${int(consumed)} bad requests charged to the error budget${share}`;
 }

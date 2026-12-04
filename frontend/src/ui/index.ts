@@ -58,6 +58,8 @@ export { Dialog, ConfirmDialog, Drawer } from "./Dialog";
 export type { DialogProps, ConfirmDialogProps, DrawerProps } from "./Dialog";
 
 export { Field, Input, Textarea, Select } from "./Field";
+export { Checkbox } from "./Checkbox";
+export type { CheckboxProps } from "./Checkbox";
 export type { FieldProps, InputProps, TextareaProps, SelectProps, SelectOption } from "./Field";
 
 export { Empty } from "./Empty";

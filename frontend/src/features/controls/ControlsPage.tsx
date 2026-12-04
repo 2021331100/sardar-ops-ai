@@ -98,6 +98,7 @@ export default function ControlsPage() {
       <h1 className="text-lg font-semibold">Controls</h1>
 
       <Panel
+        tone={c.kill_switch ? "sev1" : undefined}
         title="Kill switch"
         description="On: every incident is held at L0 before its next step. Nothing runs without a human."
         actions={

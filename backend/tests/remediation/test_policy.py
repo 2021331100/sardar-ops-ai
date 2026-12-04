@@ -41,6 +41,20 @@ def test_kill_switch_needs_a_reason_and_only_a_human_turns_it_off(config):
     assert p.autonomy_for() == config.autonomy_default
 
 
+def test_pressing_the_kill_switch_twice_records_one_toggle(config):
+    p = AutonomyPolicy(config)
+    assert p.kill_switch(True, actor="sre-demo", role="sre", reason="stop") is not None
+    assert p.kill_switch(True, actor="auto-agent", role="agent", reason="stop again") is None
+    assert [(h["from"], h["to"]) for h in p.history if h["type"] == "kill_switch_toggled"] == [(False, True)]
+    assert p.kill_switch_on is True
+    with pytest.raises(PolicyError) as off:  # the role check still runs first
+        p.kill_switch(False, actor="auto-agent", role="agent", reason="resume")
+    assert off.value.code == "FORBIDDEN_ROLE"
+    p.kill_switch(False, actor="sre-demo", role="sre", reason="cleared")
+    assert p.kill_switch(False, actor="sre-demo", role="sre", reason="cleared twice") is None
+    assert [(h["from"], h["to"]) for h in p.history if h["type"] == "kill_switch_toggled"] == [(False, True), (True, False)]
+
+
 def test_agent_can_lower_but_never_raise_autonomy(config):
     p = AutonomyPolicy(config)
     with pytest.raises(PolicyError):

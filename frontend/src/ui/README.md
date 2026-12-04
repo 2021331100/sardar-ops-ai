@@ -37,6 +37,7 @@ import { Panel, Table, SeverityBadge, StatusBadge, Timestamp, Button } from "../
 | `Tooltip` | portal-এ render হয়, scroll করা table-এ কাটা পড়ে না |
 | `Dialog`, `ConfirmDialog`, `Drawer` | Esc, focus trap, focus ফেরত। `ConfirmDialog`-এ কারণ লেখা বাধ্যতামূলক (default), `onConfirm(reason)` |
 | `Field`, `Input`, `Textarea`, `Select` | `Field` label/hint/error দেয় আর control-কে id ও aria যুক্ত করে |
+| `Checkbox` | native checkbox আর তার label (accent রঙে): `label`, `onChange(checked)`, `hint`, `mono` (rule id-র জন্য)। নিজে `<input type="checkbox">` লিখবে না |
 | `Empty` | এক লাইনে কী হয়নি (`title`) + পরের কাজ (`hint`) |
 | `Skeleton` | `variant`: text · rows (34px) |
 | `BurnChart` | `{t, long, short}[]`, `threshold`, `longLabel`, `shortLabel`, `note` (যেমন long-window assumption) |

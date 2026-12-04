@@ -10,6 +10,7 @@ export default function PendingApprovalsWidget() {
   const rows = [...(data ?? [])].sort((a, b) => a.timeout_at.localeCompare(b.timeout_at));
   return (
     <Panel
+      tone={rows.length > 0 ? "accent" : undefined}
       title="Pending approvals"
       description={data ? `${data.length} waiting` : undefined}
       actions={
