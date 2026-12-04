@@ -38,8 +38,8 @@ lb:  ## nginx on :8080 in front of 8001/8002 (needs: sudo apt install nginx)
 	mkdir -p var/nginx
 	nginx -p $(CURDIR)/var/nginx -c $(CURDIR)/infra/nginx.conf -g 'daemon off;'
 
-web:
-	cd frontend && npm run dev
+web:  ## vite :5173; proxies /api to nginx :8080, or straight to :8001 when nginx is not installed
+	cd frontend && VITE_API_TARGET=$$(command -v nginx >/dev/null && echo http://localhost:8080 || echo http://localhost:8001) npm run dev
 
 lint:
 	$(BIN)/ruff check backend
