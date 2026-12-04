@@ -97,7 +97,7 @@
 - [x] প্রথম deploy: ২টা API instance + worker (systemd), nginx :8220 ও domain, Let's Encrypt SSL, SQLite `data/sardar.db`
 - [ ] main-এ merge হলেই `bash deploy/vps/deploy.sh`; `DEPLOYED_COMMIT` মিলিয়ে দেখো
 - [ ] `.env`-এ `ANTHROPIC_API_KEY` (Omi-র কাছ থেকে নাও), তারপর তিনটা service restart
-- [x] Access control: basic-auth (user `sardar`, password Milon-এর কাছে)
+- [x] Access control: নিজস্ব sign-in page (`deploy/vps/auth/`), logo `frontend/public/logo.svg` (favicon, header, login); password ও presenter link Milon-এর কাছে
 - [ ] Freeze-এর পর frozen commit deploy করে judges-কে URL আর commit hash দাও
 - **সাবধান:** VPS-এ আরও অনেক production app আছে। শুধু আমাদের জিনিস ধরবে, nginx বদলালে আগে `nginx -t`, `apt` চালাবে না, `data/` আর `.env` কখনো মুছবে না।
 

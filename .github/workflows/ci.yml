@@ -1,4 +1,4 @@
-# Owner: Sagor. Lint + tests (architecture, unit) on every push and PR.
+# Owner: Sagor. Backend: ruff + pytest. Frontend: typecheck, design-system tests (style guard), build.
 name: ci
 on:
   push:
@@ -12,5 +12,24 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m venv backend/.venv && backend/.venv/bin/pip install -e 'backend[dev]'
+      # Organizer pack (gitignored): acceptance cases + fixtures, as `make setup` does locally.
+      - run: git clone --depth 1 https://github.com/LotifurShabbir/pset_final.git pset_final
+      - run: cp -r pset_final/fixtures fixtures
       - run: backend/.venv/bin/ruff check backend
       - run: cd backend && .venv/bin/pytest
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit -p .
+      - run: npm test          # design-system tests, including the style guard (PLAN.md §5)
+      - run: npx vite build

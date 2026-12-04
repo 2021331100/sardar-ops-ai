@@ -30,7 +30,7 @@ def env(tmp_path, monkeypatch):
 def _run(observe, incidents, run_id):
     run = observe.scenario_run(observe.get_run(run_id))
     ctx = PipelineContext(run=run, incident=None, anomaly=None)
-    outcome = Pipeline(build_observe_stages(observe, incidents), incidents).run(ctx)
+    outcome = Pipeline(build_observe_stages(observe), incidents).run(ctx)
     return ctx, outcome
 
 
@@ -78,15 +78,37 @@ def test_canary_only_is_sev2_without_page(env):
     assert not inc.sli.page
 
 
-def test_long_run_opens_latency_and_merchant(env):
+def test_long_run_opens_the_worst_and_carries_the_rest_as_related(env):
     replay, observe, store, incidents = env
     run_id = replay.replay("N", seed=None, reading="corrected", actor="sre-demo", role="sre")["id"]
     ctx, outcome = _run(observe, incidents, run_id)
-    kinds = {i.signature.split(":")[2] for i in store.list_incidents()}
-    assert {"latency", "merchant"} <= kinds
-    merchant = next(i for i in store.list_incidents() if ":merchant:" in i.signature)
-    assert merchant.severity is Severity.SEV_2
+    [inc] = store.list_incidents()                                  # the runner opens one incident
+    assert inc.signature == f"{run_id}:payments-api:latency" and inc.severity is Severity.SEV_1
+    related = ctx.anomaly.detail["related"]
+    merchant = next(r for r in related if r["kind"] == "merchant")
+    assert merchant["severity"] == "SEV-2" and merchant["signature"].startswith(f"{run_id}:payments-api:merchant:")
 
+
+def test_internal_upstream_failure_opens_sev2_on_a_72h_run(env):
+    replay, observe, store, incidents = env
+    run_id = replay.replay("M", seed=None, reading="corrected", actor="sre-demo", role="sre")["id"]
+    ctx, _ = _run(observe, incidents, run_id)
+    inc = store.get_incident(ctx.incident.id)
+    assert ctx.anomaly.kind == "availability" and ctx.anomaly.detail["scope"] == "internal"
+    assert inc.severity is Severity.SEV_2 and "internal dependency" in inc.severity_reason
+    assert "assumption" in inc.severity_reason
+
+
+def test_observe_returns_events_and_never_writes_them(env):
+    replay, observe, store, _ = env
+    from sardar.domain.events import EventType
+    run_id = replay.replay("A", seed=None, reading="corrected", actor="sre-demo", role="sre")["id"]
+    stages = build_observe_stages(observe)
+    ctx = PipelineContext(run=observe.scenario_run(observe.get_run(run_id)), incident=None, anomaly=None)
+    for stage in stages:
+        result = stage.run(ctx)
+    assert [e.type for e in result.events] == [EventType.INDICATOR_COMPUTED, EventType.SEVERITY_CHANGED]
+    assert store.list_incidents() == [] and ctx.incident is None
 
 def test_metrics_query_over_the_store(env):
     replay, observe, _, _ = env

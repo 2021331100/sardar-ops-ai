@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -43,9 +44,14 @@ def _row_to_event(row: tuple) -> DomainEvent:
     )
 
 
+PROBE_WAIT_MS = 5000   # same as every write's busy_timeout (migrate.connect)
+PROBE_RECHECK_S = 5.0  # after a failed full probe: lock-only checks without waiting
+
+
 class SqliteStore:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
+        self._probe_failed_at = float("-inf")
 
     # ------------------------------------------------------------ plumbing
     @contextmanager
@@ -142,10 +148,26 @@ class SqliteStore:
         return [_row_to_event(r) for r in rows]
 
     def healthy(self) -> bool:
-        """True when the store can be read and the write lock can be taken (fail-closed check, R17)."""
+        """True when the store can be read and a write would get the lock (fail-closed check, R17).
+
+        The probe waits as long as a real write does (busy_timeout 5 s). Under demo load the worker and a
+        replay hold the write lock for up to ~3 s, so a shorter wait refused healthy writes. After a full
+        probe fails, the next PROBE_RECHECK_S seconds only try the lock without waiting: a held lock
+        (make chaos-db-lock) answers at once instead of stalling every 2 s poll, and a released lock is
+        seen at once. Errors only ever return False, so the check stays fail-closed.
+        """
+        recheck = time.monotonic() - self._probe_failed_at < PROBE_RECHECK_S
+        ok = self._probe(0 if recheck else PROBE_WAIT_MS)
+        if ok:
+            self._probe_failed_at = float("-inf")
+        elif not recheck:
+            self._probe_failed_at = time.monotonic()
+        return ok
+
+    def _probe(self, wait_ms: int) -> bool:
         try:
             with self._conn() as conn:
-                conn.execute("PRAGMA busy_timeout=500")  # a probe must answer fast, not wait 5 s for the lock
+                conn.execute(f"PRAGMA busy_timeout={int(wait_ms)}")
                 conn.execute("SELECT 1 FROM events LIMIT 1").fetchall()
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute("ROLLBACK")
@@ -203,6 +225,20 @@ class SqliteStore:
     def list_incidents(
         self, *, severity: str | None = None, status: str | None = None, service: str | None = None
     ) -> list[Incident]:
+        docs = self._list_docs(severity=severity, status=status, service=service)
+        return [incident_from_doc(json.loads(d)) for d in docs]
+
+    def list_incidents_json(
+        self, *, severity: str | None = None, status: str | None = None, service: str | None = None
+    ) -> str:
+        """The same list as a JSON array, joined from the stored projection docs without parsing them.
+
+        GET /api/incidents is the platform's own latency SLO route and is polled every 2 s by the UI; the
+        doc_json is exactly incident_to_doc(incident), so a parse and re-encode per row is wasted CPU.
+        """
+        return "[" + ",".join(self._list_docs(severity=severity, status=status, service=service)) + "]"
+
+    def _list_docs(self, *, severity: str | None, status: str | None, service: str | None) -> list[str]:
         where, args = [], []
         for col, value in (("severity", severity), ("status", status), ("service", service)):
             if value is not None:
@@ -213,8 +249,7 @@ class SqliteStore:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY opened_at DESC, id DESC"
         with self._conn() as conn:
-            rows = conn.execute(sql, args).fetchall()
-        return [incident_from_doc(json.loads(r[0])) for r in rows]
+            return [r[0] for r in conn.execute(sql, args).fetchall()]
 
     def incidents_by_signature(self, signature: str) -> list[Incident]:
         with self._conn() as conn:
@@ -350,3 +385,129 @@ class SqliteStore:
         if row is None:
             return None
         return {"instance": row[0], "beat_at": parse_dt(row[1]), "info": json.loads(row[2])}
+
+    def beats(self, prefix: str) -> list[dict]:
+        """All heartbeats whose component starts with `prefix` (e.g. "api:" -> one row per API instance)."""
+        with self._conn() as conn:
+            rows = conn.execute("SELECT component, instance, beat_at, info_json FROM heartbeats "
+                                "WHERE component LIKE ? ORDER BY component", (prefix + "%",)).fetchall()
+        return [{"component": r[0], "instance": r[1], "beat_at": parse_dt(r[2]), "info": json.loads(r[3])}
+                for r in rows]
+
+    # ------------------------------------------------------------ platform telemetry (step 5, R13)
+    def record_requests(self, rows: list[tuple]) -> None:
+        """rows: (ts_iso, instance, method, route, status, ms)."""
+        if rows:
+            with self._tx() as conn:
+                conn.executemany("INSERT INTO api_requests(ts, instance, method, route, status, ms) "
+                                 "VALUES (?, ?, ?, ?, ?, ?)", rows)
+
+    def record_spans(self, rows: list[tuple]) -> None:
+        """rows: (ts_iso, trace_id, span_id, parent_id, name, ms, status, process, attrs_json)."""
+        if rows:
+            with self._tx() as conn:
+                conn.executemany("INSERT INTO platform_spans(ts, trace_id, span_id, parent_id, name, ms, status, process, "
+                                 "attrs_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+
+    def prune_telemetry(self, before: datetime) -> None:
+        with self._tx() as conn:
+            conn.execute("DELETE FROM api_requests WHERE ts < ?", (iso(before),))
+            conn.execute("DELETE FROM platform_spans WHERE ts < ?", (iso(before),))
+
+    def request_samples(self, since: datetime, route: str | None = None,
+                        method: str | None = None) -> list[tuple[str, int, float]]:
+        """(instance, status, ms) of every request since `since`, optionally one route."""
+        sql, args = "SELECT instance, status, ms FROM api_requests WHERE ts >= ?", [iso(since)]
+        if route is not None:
+            sql, args = sql + " AND route = ?", [*args, route]
+        if method is not None:
+            sql, args = sql + " AND method = ?", [*args, method]
+        with self._conn() as conn:
+            return [tuple(r) for r in conn.execute(sql, args).fetchall()]
+
+    def recent_spans(self, limit: int = 50, prefix: str | None = None) -> list[dict]:
+        sql, args = "SELECT ts, trace_id, span_id, parent_id, name, ms, status, process, attrs_json FROM platform_spans", []
+        if prefix:
+            sql, args = sql + " WHERE name LIKE ?", [prefix + "%"]
+        with self._conn() as conn:
+            rows = conn.execute(sql + " ORDER BY ts DESC LIMIT ?", [*args, limit]).fetchall()
+        keys = ("ts", "trace_id", "span_id", "parent_id", "name", "ms", "status", "process", "attrs")
+        out = []
+        for r in rows:
+            d = dict(zip(keys, r, strict=True))
+            d["attrs"] = json.loads(d["attrs"])
+            out.append(d)
+        return out
+
+    def count_events(self, types: list[str], since: datetime) -> dict[str, int]:
+        marks = ",".join("?" * len(types))
+        with self._conn() as conn:
+            rows = conn.execute(f"SELECT type, COUNT(*) FROM events WHERE type IN ({marks}) AND ts >= ? "
+                                "GROUP BY type", (*types, iso(since))).fetchall()
+        return {t: 0 for t in types} | dict(rows)
+
+    def events_since(self, types: list[str], since: datetime) -> list[DomainEvent]:
+        marks = ",".join("?" * len(types))
+        with self._conn() as conn:
+            rows = conn.execute(f"SELECT {_EVENT_COLS} FROM events WHERE type IN ({marks}) AND ts >= ? ORDER BY seq",
+                                (*types, iso(since))).fetchall()
+        return [_row_to_event(r) for r in rows]
+
+    # ------------------------------------------------------------ alerts (statement §14B)
+    def alerts(self) -> list[dict]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT name, condition, window, recovery, state, value, last_fired_at, "
+                                "last_cleared_at, evaluated_at, evidence_json FROM alerts ORDER BY name").fetchall()
+        keys = ("name", "condition", "window", "recovery", "state", "value", "last_fired_at", "last_cleared_at",
+                "evaluated_at", "evidence")
+        out = []
+        for r in rows:
+            d = dict(zip(keys, r, strict=True))
+            d["evidence"] = json.loads(d["evidence"])
+            out.append(d)
+        return out
+
+    def apply_alert(self, *, name: str, condition: str, window: str, recovery: str, firing: bool,
+                    value: float | None, evidence: dict, now: datetime, actor: str = "platform") -> str | None:
+        """Store one evaluation. On a state change append alert_fired / alert_cleared in the same transaction.
+
+        Compare-and-set under the write lock: two evaluators (both API instances and the worker) seeing the
+        same change produce exactly one event. Returns "fired", "cleared" or None.
+        """
+        evidence_json = json.dumps(to_jsonable(evidence), sort_keys=True)
+        with self._tx() as conn:
+            conn.execute("INSERT INTO alerts(name, condition, window, recovery) VALUES (?, ?, ?, ?) "
+                         "ON CONFLICT(name) DO UPDATE SET condition=excluded.condition, window=excluded.window, "
+                         "recovery=excluded.recovery", (name, condition, window, recovery))
+            (state,) = conn.execute("SELECT state FROM alerts WHERE name = ?", (name,)).fetchone()
+            conn.execute("UPDATE alerts SET value = ?, evaluated_at = ?, evidence_json = ? WHERE name = ?",
+                         (value, iso(now), evidence_json, name))
+            new_state = "firing" if firing else "clear"
+            if new_state == state:
+                return None
+            column = "last_fired_at" if firing else "last_cleared_at"
+            conn.execute(f"UPDATE alerts SET state = ?, {column} = ? WHERE name = ?", (new_state, iso(now), name))
+            (n,) = conn.execute("INSERT INTO counters(name, value) VALUES ('event', 1) ON CONFLICT(name) "
+                                "DO UPDATE SET value = value + 1 RETURNING value").fetchone()
+            type_ = "alert_fired" if firing else "alert_cleared"
+            payload = {"alert": name, "condition": condition, "window": window, "recovery": recovery,
+                       "value": value, "evidence": evidence}
+            conn.execute(
+                "INSERT INTO events(id, entity_id, entity_type, type, actor, role, ts, payload_json, correlation_id) "
+                "VALUES (?, ?, 'alert', ?, ?, 'system', ?, ?, NULL)",
+                (format_id("event", n), f"alert:{name}", type_, actor, iso(now),
+                 json.dumps(to_jsonable(payload), sort_keys=True)),
+            )
+        return "fired" if firing else "cleared"
+
+    # ------------------------------------------------------------ alert storm grouping (scenario O)
+    def incidents_by_group(self, run_id: str, group_key: str) -> list[Incident]:
+        """Incidents of `run_id` opened with detail group_key (common upstream), newest first."""
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT v.doc_json FROM incidents_view v JOIN events e ON e.entity_id = v.id "
+                "AND e.type = 'incident_detected' WHERE v.run_id = ? "
+                "AND json_extract(e.payload_json, '$.group_key') = ? ORDER BY v.opened_at DESC, v.id DESC",
+                (run_id, group_key),
+            ).fetchall()
+        return [incident_from_doc(json.loads(r[0])) for r in rows]

@@ -1,0 +1,159 @@
+<!doctype html>
+<!-- Owner: Milon. Sign-in page served by nginx (deploy/vps). nginx checks the sardar_session cookie;
+     the expected value lives only on the VPS (/etc/nginx/sardar-ops-ai-auth.conf), never in git. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Sign in · SARDAR OPS AI</title>
+  <link rel="icon" type="image/svg+xml" href="/_auth/logo.svg" />
+  <style>
+    :root {
+      --bg: #f7f7f5; --surface: #ffffff; --surface-2: #f1f1ee; --border: #e2e2dc; --border-strong: #c9c9c1;
+      --text: #1c1f1e; --text-2: #4a504d; --text-3: #7a807c;
+      --accent: #2f5d50; --accent-hover: #264c41; --accent-soft: #e6efeb;
+      --sev1: #b42318; --sev1-soft: #fdecea;
+      --radius-control: 4px; --radius-panel: 6px;
+      --sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body { background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); -webkit-font-smoothing: antialiased;
+           display: flex; flex-direction: column; }
+    main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; }
+    .card { width: 100%; max-width: 380px; background: var(--surface); border: 1px solid var(--border);
+            border-radius: var(--radius-panel); padding: 28px 28px 24px; }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+    .brand img { width: 40px; height: 40px; display: block; }
+    .brand .name { font-weight: 600; font-size: 16px; letter-spacing: 0.02em; }
+    .brand .tag { color: var(--text-3); font-size: 12px; }
+    h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+    .lead { color: var(--text-2); margin: 0 0 20px; font-size: 13px; }
+    label { display: block; font-size: 12px; font-weight: 500; color: var(--text-2); margin: 0 0 6px; }
+    input { width: 100%; height: 36px; padding: 0 10px; font: inherit; color: var(--text); background: var(--surface);
+            border: 1px solid var(--border-strong); border-radius: var(--radius-control); outline: none; }
+    input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+    .field { margin-bottom: 14px; }
+    button { width: 100%; height: 36px; margin-top: 6px; font: inherit; font-weight: 500; color: #fff;
+             background: var(--accent); border: 0; border-radius: var(--radius-control); cursor: pointer; }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.6; cursor: default; }
+    .error { display: none; margin-bottom: 14px; padding: 8px 10px; font-size: 13px; color: var(--sev1);
+             background: var(--sev1-soft); border: 1px solid var(--sev1); border-radius: var(--radius-control); }
+    .note { margin: 16px 0 0; padding-top: 14px; border-top: 1px solid var(--border); color: var(--text-3); font-size: 12px; }
+    .note code { font-family: var(--mono); color: var(--text-2); }
+    footer { text-align: center; color: var(--text-3); font-size: 12px; padding: 0 16px 20px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="card">
+      <div class="brand">
+        <img src="/_auth/logo.svg" alt="" />
+        <div>
+          <div class="name">SARDAR OPS AI</div>
+          <div class="tag">Incident commander · Kolapata Pay service mesh</div>
+        </div>
+      </div>
+      <h1>Sign in</h1>
+      <p class="lead">Operator console for observe, attribute, decide, remediate and verify.</p>
+      <div class="error" id="err" role="alert">Email or password is incorrect.</div>
+      <form id="f" autocomplete="on" novalidate>
+        <div class="field">
+          <label for="email">Email</label>
+          <input id="email" name="email" type="email" autocomplete="username" required />
+        </div>
+        <div class="field">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required />
+        </div>
+        <button id="go" type="submit">Sign in</button>
+      </form>
+      <p class="note">Demo environment. All services, people and telemetry are fictional; times are shown in BST (UTC+6).</p>
+    </div>
+  </main>
+  <footer>CHA-BAGAN OPS AI · AI Builders Hackathon 2026 · Metropolitan University, Sylhet</footer>
+<!-- Optional, server-only (never in git): sets window.SARDAR_DEMO = {email, password} to pre-fill the form for demos. -->
+<script src="/_auth/demo.js"></script>
+<script>
+(function () {
+  // Small SHA-256 so sign-in also works on plain http (IP:8220), where crypto.subtle is unavailable.
+  function sha256(ascii) {
+    function r(v, n) { return (v >>> n) | (v << (32 - n)); }
+    var K = [], H = [], primes = 0, cand = 2;
+    while (primes < 64) {
+      var ok = true;
+      for (var d = 2; d * d <= cand; d++) if (cand % d === 0) { ok = false; break; }
+      if (ok) {
+        if (primes < 8) H[primes] = (Math.pow(cand, 1 / 2) * 4294967296) | 0;
+        K[primes++] = (Math.pow(cand, 1 / 3) * 4294967296) | 0;
+      }
+      cand++;
+    }
+    var bytes = unescape(encodeURIComponent(ascii)), words = [], bitLen = bytes.length * 8, i, j;
+    bytes += "\x80";
+    while (bytes.length % 64 - 56) bytes += "\x00";
+    for (i = 0; i < bytes.length; i++) words[i >> 2] |= bytes.charCodeAt(i) << ((3 - i) % 4) * 8;
+    words[words.length] = (bitLen / 4294967296) | 0;
+    words[words.length] = bitLen | 0;
+    for (j = 0; j < words.length;) {
+      var w = words.slice(j, j += 16), old = H.slice(0, 8);
+      for (i = 0; i < 64; i++) {
+        var w15 = w[i - 15], w2 = w[i - 2], a = H[0], e = H[4];
+        var t1 = H[7] + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & H[5]) ^ (~e & H[6])) + K[i] +
+          (w[i] = i < 16 ? w[i] : (w[i - 16] + (r(w15, 7) ^ r(w15, 18) ^ (w15 >>> 3)) + w[i - 7] +
+            (r(w2, 17) ^ r(w2, 19) ^ (w2 >>> 10))) | 0);
+        var t2 = (r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & H[1]) ^ (a & H[2]) ^ (H[1] & H[2]));
+        H = [(t1 + t2) | 0].concat(H);
+        H[4] = (H[4] + t1) | 0;
+        H.length = 8;
+      }
+      for (i = 0; i < 8; i++) H[i] = (H[i] + old[i]) | 0;
+    }
+    var out = "";
+    for (i = 0; i < 8; i++) for (j = 3; j + 1; j--) { var b = (H[i] >> (j * 8)) & 255; out += (b < 16 ? "0" : "") + b.toString(16); }
+    return out;
+  }
+
+  var f = document.getElementById("f"), email = document.getElementById("email"),
+      pw = document.getElementById("password"), err = document.getElementById("err"), go = document.getElementById("go");
+
+  // Presenter link: /login#email=...&password=... pre-fills the form. The fragment never reaches the server or its logs.
+  if (location.hash.length > 1) {
+    var p = new URLSearchParams(location.hash.slice(1));
+    if (p.get("email")) email.value = p.get("email");
+    if (p.get("password")) pw.value = p.get("password");
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  // Demo pre-fill from the server-only /_auth/demo.js (absent = empty form).
+  var demo = window.SARDAR_DEMO;
+  if (demo && !email.value) { email.value = demo.email || ""; pw.value = demo.password || ""; }
+  if (new URLSearchParams(location.search).get("error")) err.style.display = "block";
+  (email.value ? (pw.value ? go : pw) : email).focus();
+
+  function next() {
+    var n = new URLSearchParams(location.search).get("next") || "/";
+    return n.charAt(0) === "/" && n.charAt(1) !== "/" && n.indexOf("/login") !== 0 ? n : "/";
+  }
+
+  f.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    err.style.display = "none";
+    go.disabled = true;
+    var token = sha256("sardar-ops-ai:" + email.value.trim().toLowerCase() + ":" + pw.value).slice(0, 32);
+    document.cookie = "sardar_session=" + token + "; Path=/; Max-Age=604800; SameSite=Lax" +
+      (location.protocol === "https:" ? "; Secure" : "");
+    fetch("/_auth/check", { cache: "no-store", credentials: "same-origin" }).then(function (res) {
+      if (res.status === 204) { location.replace(next()); return; }
+      document.cookie = "sardar_session=; Path=/; Max-Age=0";
+      err.style.display = "block";
+      go.disabled = false;
+      pw.select();
+    }, function () { err.textContent = "Cannot reach the server. Try again."; err.style.display = "block"; go.disabled = false; });
+  });
+})();
+</script>
+</body>
+</html>
