@@ -26,15 +26,15 @@ export function PageHeader({ title, description, color = "leaf", icon: Icon, act
   return (
     <header
       className={cx(
-        "flex flex-wrap items-start justify-between gap-x-6 gap-y-4 rounded-md border border-l-4 bg-surface px-6 py-5 shadow-panel",
+        "flex flex-wrap items-start justify-between gap-x-6 gap-y-4 rounded-md border border-l-4 bg-surface px-4 py-4 shadow-panel sm:px-6 sm:py-5",
         sec.border,
         sec.edge,
         className,
       )}
     >
-      <div className="flex min-w-0 items-start gap-4">
+      <div className="flex min-w-0 items-start gap-3 sm:gap-4">
         {Icon && (
-          <span aria-hidden className={cx("inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-sm", sec.soft, sec.text)}>
+          <span aria-hidden className={cx("inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-sm sm:h-12 sm:w-12", sec.soft, sec.text)}>
             <Icon size={24} />
           </span>
         )}
@@ -44,7 +44,7 @@ export function PageHeader({ title, description, color = "leaf", icon: Icon, act
           {meta && <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-text-3">{meta}</div>}
         </div>
       </div>
-      {actions && <div className="flex shrink-0 flex-wrap items-end gap-3">{actions}</div>}
+      {actions && <div className="flex min-w-0 max-w-full flex-wrap items-end gap-3">{actions}</div>}
     </header>
   );
 }

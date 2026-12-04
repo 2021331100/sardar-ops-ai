@@ -56,7 +56,7 @@ export function Panel({ title, description, actions, children, flush, color, ico
       {hasHeader && (
         <header
           className={cx(
-            "flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-5 py-3",
+            "flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b px-4 py-3 sm:px-5",
             // Without a section colour the header still has a light fill, so it reads apart from the body.
             sec ? cx(sec.soft, sec.border) : "border-border bg-surface-2",
           )}
@@ -80,10 +80,10 @@ export function Panel({ title, description, actions, children, flush, color, ico
               {description && <p className="m-0 text-sm text-text-2">{description}</p>}
             </div>
           </div>
-          {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+          {actions && <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className={cx(!flush && "p-5")}>{children}</div>
+      <div className={cx(!flush && "p-4 sm:p-5")}>{children}</div>
     </section>
   );
 }

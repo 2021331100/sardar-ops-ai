@@ -441,7 +441,7 @@ function ReviewDialog({
           />
         </Field>
         {ruleKind === "intent" && (
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <Field label="Author">
               <Input mono value={rule.author} onChange={(e) => setRule({ ...rule, author: e.target.value })} />
             </Field>

@@ -116,8 +116,8 @@ function PathCompare({ w, source }: { w: WindowView; source: string }) {
           <FigureTitle hint="the raw rate includes excluded traffic">Error rate by source</FigureTitle>
           <BarList
             max={top}
-            labelWidth="w-44"
-            valueWidth="w-20"
+            labelWidth="sm:w-44"
+            valueWidth="sm:w-20"
             rows={[
               { key: "req", label: "Request path", value: w.sli.error_rate, display: pct(w.sli.error_rate), tone: w.sli.page ? "sev1" : "accent" },
               ...(m ? [{ key: "met", label: "Metric path", value: m.error_rate, display: pct(m.error_rate), tone: (m.page ? "sev1" : "accent") as VizTone }] : []),
@@ -212,8 +212,8 @@ export function ServiceDetail({ service, runId }: { service: string; runId: stri
           {w.routes.length > 0 && (
             <Panel title="Routes" description="User-visible error rate per route; red is above the allowance">
               <BarList
-                labelWidth="w-64"
-                valueWidth="w-56"
+                labelWidth="sm:w-64"
+                valueWidth="sm:w-56"
                 rows={[...w.routes]
                   .sort((a, b) => b.error_rate - a.error_rate)
                   .map((x) => ({

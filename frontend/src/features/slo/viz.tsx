@@ -160,8 +160,8 @@ export interface BarRow {
 export function BarList({
   rows,
   max,
-  labelWidth = "w-48",
-  valueWidth = "w-36",
+  labelWidth = "sm:w-48",
+  valueWidth = "sm:w-36",
   empty = "Nothing to show.",
 }: {
   rows: BarRow[];
@@ -175,18 +175,24 @@ export function BarList({
   return (
     <ul className="m-0 flex list-none flex-col gap-2 p-0">
       {rows.map((r) => (
-        <li key={r.key} className="flex items-center gap-3">
-          <span className={cx("shrink-0 truncate font-mono", labelWidth)} title={typeof r.label === "string" ? r.label : undefined}>
+        // narrow screens: label and value share the first line, the bar takes the full second line
+        <li key={r.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:flex sm:gap-y-0">
+          <span
+            className={cx("min-w-0 max-w-full shrink-0 truncate font-mono", labelWidth)}
+            title={typeof r.label === "string" ? r.label : undefined}
+          >
             {r.label}
           </span>
-          <div className="relative h-4 min-w-24 flex-1 rounded-sm bg-surface-2">
+          <div className="relative order-last col-span-2 h-4 rounded-sm bg-surface-2 sm:order-none sm:min-w-24 sm:flex-1">
             <div
               className={cx("h-full rounded-r-sm", fill[r.tone ?? "accent"])}
               style={{ width: `${top > 0 ? Math.max(clamp01(r.value / top) * 100, r.value > 0 ? 0.8 : 0) : 0}%` }}
             />
           </div>
-          <span className={cx("shrink-0 whitespace-nowrap text-right font-mono tabular-nums", valueWidth)}>{r.display ?? int(r.value)}</span>
-          {r.hint && <span className="w-40 shrink-0 truncate text-sm text-text-3">{r.hint}</span>}
+          <span className={cx("max-w-full shrink-0 whitespace-nowrap text-right font-mono tabular-nums", valueWidth)}>
+            {r.display ?? int(r.value)}
+          </span>
+          {r.hint && <span className="col-span-2 truncate text-sm text-text-3 sm:w-40 sm:shrink-0">{r.hint}</span>}
         </li>
       ))}
     </ul>

@@ -120,7 +120,7 @@ export function Table<T>({
   };
 
   return (
-    <div className={cx("min-w-0 overflow-auto", className)} style={maxHeight !== undefined ? { maxHeight } : undefined}>
+    <div className={cx("relative min-w-0 overflow-auto", className)} style={maxHeight !== undefined ? { maxHeight } : undefined}>
       <table aria-label={label} className="w-full border-separate border-spacing-0 text-base">
         <thead>
           <tr>

@@ -1,10 +1,10 @@
 // Owner: Sagor. App shell: left nav, environment bar (fixture reading, adapters, instance, role), degraded banner.
 import {
-  CheckSquare, FlaskConical, GaugeCircle, GraduationCap, LayoutGrid, ListTree, PanelLeftClose, PanelLeftOpen, Server,
-  SlidersHorizontal, type LucideIcon,
+  CheckSquare, FlaskConical, GaugeCircle, GraduationCap, LayoutGrid, ListTree, Menu, PanelLeftClose, PanelLeftOpen, Server,
+  SlidersHorizontal, X, type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { Banner, PAGES, Tooltip, cx, type SectionFamily } from "../ui";
 import { usePlatformStatus } from "../features/platform/usePlatformStatus";
 import { ROLES, useRole } from "./role";
@@ -32,28 +32,41 @@ const NAV_TONE: Record<SectionFamily, { icon: string; strip: string }> = {
 
 const NAV = PAGES.map((p) => ({ to: p.path, label: p.title, icon: ICONS[p.path] ?? LayoutGrid, end: p.path === "/", tone: NAV_TONE[p.color] }));
 
-function EnvironmentBar() {
+function EnvironmentBar({ onMenu }: { onMenu: () => void }) {
   const { role, setRole } = useRole();
   const status = usePlatformStatus();
   const s = status.data;
   return (
-    <div className="flex h-11 items-center gap-4 border-b border-border bg-surface px-4 text-sm text-text-2">
-      <span>
+    <div className="flex h-11 min-w-0 items-center gap-3 border-b border-border bg-surface px-3 text-sm text-text-2 sm:gap-4 sm:px-4">
+      <button
+        type="button"
+        onClick={onMenu}
+        aria-label="Open navigation"
+        className="-ml-1 inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-sm border-0 bg-transparent text-text hover:bg-surface-2 md:hidden"
+      >
+        <Menu size={18} aria-hidden />
+      </button>
+      <span className="flex min-w-0 items-center gap-2 font-semibold text-text md:hidden">
+        <img src="/logo.svg" alt="" width={18} height={18} className="shrink-0" />
+        <span className="truncate">SARDAR OPS AI</span>
+      </span>
+      <span className="hidden whitespace-nowrap md:inline">
         Fixture reading <span className="font-mono text-text">{s?.fixture_reading ?? "-"}</span>
       </span>
-      <span>
+      <span className="hidden whitespace-nowrap lg:inline">
         Reasoning <span className="font-mono text-text">{s?.adapters.reasoning ?? "-"}</span>
       </span>
-      <span>
+      <span className="hidden whitespace-nowrap lg:inline">
         Metrics <span className="font-mono text-text">{s?.adapters.metrics ?? "-"}</span>
       </span>
-      <span>
+      <span className="hidden whitespace-nowrap xl:inline">
         Served by <span className="font-mono text-text">{s?.instance ?? "-"}</span>
       </span>
-      <label className="ml-auto flex items-center gap-2">
-        Acting as
+      <label className="ml-auto flex min-w-0 items-center gap-2">
+        <span className="hidden whitespace-nowrap sm:inline">Acting as</span>
         <select
-          className="h-7 rounded-sm border border-border bg-surface px-2 text-text"
+          aria-label="Acting as"
+          className="h-7 min-w-0 max-w-[46vw] rounded-sm border border-border bg-surface px-2 text-text sm:max-w-none"
           value={role}
           onChange={(e) => setRole(e.target.value as typeof role)}
         >
@@ -120,15 +133,23 @@ function useNavCollapsed() {
   return { collapsed, toggle };
 }
 
-function NavRail() {
-  const { collapsed, toggle } = useNavCollapsed();
-  const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
+/**
+ * The navigation. On md and up it is the rail beside the page (collapsible); below md it is a drawer over
+ * the page, opened from the menu button in the environment bar and closed by a link, the backdrop or Escape.
+ */
+function NavRail({ drawer, onClose }: { drawer?: boolean; onClose?: () => void }) {
+  const rail = useNavCollapsed();
+  const collapsed = drawer ? false : rail.collapsed;
+  const toggle = drawer ? (onClose ?? (() => {})) : rail.toggle;
+  const ToggleIcon = drawer ? X : collapsed ? PanelLeftOpen : PanelLeftClose;
   return (
     <nav
       aria-label="Main"
       className={cx(
-        "flex shrink-0 flex-col border-r border-nav-border bg-nav-bg transition-[width] duration-150 motion-reduce:transition-none",
-        collapsed ? "w-14" : "w-56",
+        "flex shrink-0 flex-col border-r border-nav-border bg-nav-bg",
+        drawer
+          ? "h-full w-64 max-w-[85vw] shadow-raised"
+          : cx("hidden transition-[width] duration-150 motion-reduce:transition-none md:flex", collapsed ? "w-14" : "w-56"),
       )}
     >
       <div className={cx("flex h-11 items-center gap-2 border-b border-nav-border font-semibold text-nav-text-strong", collapsed ? "justify-center" : "px-4")}>
@@ -141,6 +162,7 @@ function NavRail() {
             <NavLink
               to={to}
               end={end}
+              onClick={drawer ? onClose : undefined}
               aria-label={collapsed ? label : undefined}
               className={({ isActive }) =>
                 cx(
@@ -171,19 +193,19 @@ function NavRail() {
       </ul>
       <div className="mt-auto border-t border-nav-border">
         {!collapsed && <div className="px-4 pt-2 text-sm text-nav-text">Times shown in BST (UTC+6)</div>}
-        <Tooltip content={collapsed ? "Expand navigation  [" : "Collapse navigation  ["} side="right" className="flex w-full">
+        <Tooltip content={drawer ? "Close navigation" : collapsed ? "Expand navigation  [" : "Collapse navigation  ["} side="right" className="flex w-full">
           <button
             type="button"
             onClick={toggle}
             aria-expanded={!collapsed}
-            aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
+            aria-label={drawer ? "Close navigation" : collapsed ? "Expand navigation" : "Collapse navigation"}
             className={cx(
               "flex h-9 w-full cursor-pointer items-center gap-2.5 border-0 bg-transparent text-nav-text hover:bg-nav-surface hover:text-nav-text-strong",
               collapsed ? "justify-center" : "px-4",
             )}
           >
             <ToggleIcon size={16} aria-hidden className="shrink-0" />
-            {!collapsed && <span>Collapse</span>}
+            {!collapsed && <span>{drawer ? "Close" : "Collapse"}</span>}
           </button>
         </Tooltip>
       </div>
@@ -191,14 +213,40 @@ function NavRail() {
   );
 }
 
+/** Below md: the drawer state. Closes on navigation and on Escape, and the page behind it does not scroll. */
+function useDrawer() {
+  const [open, setOpen] = useState(false);
+  const { pathname } = useLocation();
+  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    window.addEventListener("keydown", onKey);
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
+  }, [open]);
+  return { open, show: () => setOpen(true), hide: () => setOpen(false) };
+}
+
 export function Shell() {
+  const drawer = useDrawer();
   return (
     <div className="flex h-full">
       <NavRail />
+      {drawer.open && (
+        <div className="fixed inset-0 z-40 flex md:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
+          <NavRail drawer onClose={drawer.hide} />
+          <button type="button" aria-label="Close navigation" className="flex-1 cursor-pointer border-0 bg-overlay" onClick={drawer.hide} />
+        </div>
+      )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <EnvironmentBar />
+        <EnvironmentBar onMenu={drawer.show} />
         <DegradedBanner />
-        <main className="relative min-h-0 flex-1 overflow-auto p-6">
+        <main className="relative min-h-0 flex-1 overflow-auto p-3 sm:p-4 lg:p-6">
           <Outlet />
         </main>
       </div>

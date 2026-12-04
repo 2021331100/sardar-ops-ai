@@ -89,7 +89,7 @@ export function Tooltip({ content, children, side = "top", id, className }: Tool
   return (
     <span
       ref={anchor}
-      className={cx("inline-flex", className)}
+      className={cx("relative inline-flex", className)}
       // The wrapper always renders, so toggling content never remounts the child (and never drops its focus).
       onMouseEnter={empty ? undefined : show}
       onMouseLeave={empty ? undefined : hide}

@@ -30,7 +30,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-overlay px-4 pt-[12vh] pb-8"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-overlay px-3 pt-[6vh] pb-8 sm:px-4 sm:pt-[12vh]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && dismissible) onClose();
       }}
@@ -44,7 +44,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         tabIndex={-1}
         className={cx("w-full rounded-md border border-border bg-surface shadow-dialog focus:outline-none", widths[size])}
       >
-        <header className="flex items-start justify-between gap-3 border-b border-border px-6 py-4">
+        <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-4 sm:px-6">
           <div className="min-w-0">
             <h2 id={titleId} className="text-md font-semibold text-text">
               {title}
@@ -57,8 +57,8 @@ export function Dialog({ open, onClose, title, description, children, footer, si
           </div>
           <IconButton label="Close" icon={X} size="sm" onClick={onClose} disabled={!dismissible} />
         </header>
-        {children && <div className="px-6 py-5">{children}</div>}
-        {footer && <footer className="flex justify-end gap-3 border-t border-border bg-surface-2 px-6 py-4">{footer}</footer>}
+        {children && <div className="px-4 py-4 sm:px-6 sm:py-5">{children}</div>}
+        {footer && <footer className="flex flex-wrap justify-end gap-3 border-t border-border bg-surface-2 px-4 py-4 sm:px-6">{footer}</footer>}
       </div>
     </div>,
     document.body,
@@ -211,7 +211,7 @@ export function Drawer({ open, onClose, title, subtitle, children, footer, width
         style={{ width, maxWidth: "100vw" }}
         className="flex h-full flex-col border-l border-border bg-surface shadow-dialog focus:outline-none"
       >
-        <header className="flex items-start justify-between gap-3 border-b border-border px-6 py-4">
+        <header className="flex items-start justify-between gap-3 border-b border-border px-4 py-4 sm:px-6">
           <div className="min-w-0">
             <h2 id={titleId} className="truncate text-md font-semibold text-text">
               {title}
@@ -220,8 +220,8 @@ export function Drawer({ open, onClose, title, subtitle, children, footer, width
           </div>
           <IconButton label="Close" icon={X} size="sm" onClick={onClose} />
         </header>
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
-        {footer && <footer className="flex justify-end gap-3 border-t border-border bg-surface-2 px-6 py-4">{footer}</footer>}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">{children}</div>
+        {footer && <footer className="flex flex-wrap justify-end gap-3 border-t border-border bg-surface-2 px-4 py-4 sm:px-6">{footer}</footer>}
       </div>
     </div>,
     document.body,

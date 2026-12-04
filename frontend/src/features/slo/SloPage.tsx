@@ -128,7 +128,7 @@ export default function SloPage() {
             changing the config recomputes, it never re-ingests.
           </p>
         </div>
-        <Field label="Run" className="w-80">
+        <Field label="Run" className="w-full sm:w-80">
           <Select
             value={runId}
             onChange={(e) => {

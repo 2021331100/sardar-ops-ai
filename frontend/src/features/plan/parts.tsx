@@ -85,7 +85,7 @@ export function GuardChain({ gate }: { gate: GateDecision[] }) {
   return (
     <ol className="flex flex-col divide-y divide-border rounded-sm border border-border">
       {gate.map((d, i) => (
-        <li key={d.guard} className="grid grid-cols-[24px_210px_150px_minmax(0,1fr)] items-center gap-3 px-3 py-2">
+        <li key={d.guard} className="grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2 md:grid-cols-[24px_210px_150px_minmax(0,1fr)]">
           <span className="text-right font-mono text-sm tabular-nums text-text-3">{i + 1}</span>
           <span>
             <GuardBadge guard={d.guard} />
@@ -93,7 +93,7 @@ export function GuardChain({ gate }: { gate: GateDecision[] }) {
           <span>
             <Badge tone={verdictTone[d.verdict]}>{verdictLabel[d.verdict]}</Badge>
           </span>
-          <span className="min-w-0 break-words text-text-2">{d.reason}</span>
+          <span className="col-span-3 min-w-0 break-words text-text-2 md:col-span-1">{d.reason}</span>
         </li>
       ))}
     </ol>

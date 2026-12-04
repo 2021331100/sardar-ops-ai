@@ -123,7 +123,7 @@ export default function TrajectoryTab({ incidentId }: { incidentId: string }) {
           </Button>
         }
       >
-        <div className="grid grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
           <Stat label="Steps" value={steps.length} hint={`${agentSteps.length} by the agent`} />
           <Stat label="Tokens" value={tokens} />
           <Stat label="Time in steps" value={(ms / 1000).toFixed(1)} unit="s" />
