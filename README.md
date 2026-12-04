@@ -181,10 +181,10 @@ infra/                nginx.conf, seed, latency, chaos helpers
 
 Status at the time of writing (update at freeze):
 
-- **Scenario M does not reach load shedding end to end.** Attribution declines M ("cause lies outside the mesh configuration"), so the held load-shedding step is never planned in a live run. The load-shedding path itself is tested with a recorded attribution (`tests/remediation/test_metastable.py`). Tracked in [#24](https://github.com/2021331100/sardar-ops-ai/issues/24).
+- **Scenario M does not reach load shedding end to end.** Attribution declines M ("cause lies outside the mesh configuration"), so a live run never plans the held load-shedding step. The remediation side runs live through the real pipeline (`tests/remediation/test_metastable_live.py`, xfail until attribution changes). Tracked in [#24](https://github.com/2021331100/sardar-ops-ai/issues/24) and [#19](https://github.com/2021331100/sardar-ops-ai/issues/19).
 - **`metrics: prometheus` is accepted but not wired.** The Prometheus adapter (`adapters/metrics/prometheus_metrics.py`) and its breaker exist. Collect and Observe still read the fixture store, so switching the value changes nothing. Tracked in [#21](https://github.com/2021331100/sardar-ops-ai/issues/21).
-- **Revert PRs go to a local Git repository, not to GitHub.** `remediation: git_pr` runs the R11 saga (open PR, CI, approval, merge, sync, compensation) against a local repository rebuilt from each run's Git history. It needs git 2.38 or newer.
-- **Open review findings** are tracked in [#19](https://github.com/2021331100/sardar-ops-ai/issues/19) (attribution, learning), [#21](https://github.com/2021331100/sardar-ops-ai/issues/21) (SLO, ingest) and [#24](https://github.com/2021331100/sardar-ops-ai/issues/24) (remediation).
+- **Revert PRs go to a local Git repository, not to GitHub.** `remediation: git_pr` runs the R11 saga (open PR, CI, approval, merge, sync, compensation) against a local repository rebuilt from each run's Git history.
+- **Open review findings** are tracked in [#19](https://github.com/2021331100/sardar-ops-ai/issues/19) (attribution, learning) and [#21](https://github.com/2021331100/sardar-ops-ai/issues/21) (SLO, ingest). The remediation findings ([#24](https://github.com/2021331100/sardar-ops-ai/issues/24)) are fixed, and each has a regression test.
 
 Structural limitations:
 
