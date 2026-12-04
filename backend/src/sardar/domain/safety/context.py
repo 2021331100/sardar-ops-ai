@@ -204,8 +204,10 @@ def window_state(window: dict, now: datetime) -> dict:
     tz = _zone(str(window.get("timezone") or "UTC"))
     if when is None or duration is None or tz is None:
         hint = window.get("active_at_end")
+        why = (f"time zone {window.get('timezone') or 'UTC'} is not available on this host (install the tzdata "
+               f"package)" if tz is None and when is not None and duration is not None else "schedule not evaluable")
         return {"active": hint if isinstance(hint, bool) else None, "until": None,
-                "basis": "fixture flag active_at_end" if isinstance(hint, bool) else "schedule not evaluable"}
+                "basis": f"fixture flag active_at_end ({why})" if isinstance(hint, bool) else why}
     local = now.astimezone(tz)
     minute, hour = when
     for days_back in (0, 1):
