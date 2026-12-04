@@ -135,7 +135,7 @@ The model proposes. Code decides. A human confirms. Details are in [ADR-0004](do
   - Each refusal names its guard. An action runs on the simulated cluster under an idempotency key, so a replayed submission is recorded but applied once.
   - Verification records "cause removed" and "symptom resolved" separately, and closure needs both.
 - **Fallback.** If the key is missing, the API fails or the `llm` circuit breaker is open, the rules adapter answers, the record is marked `AI_UNAVAILABLE`, and the input is kept for manual review.
-- **Learning.** Operator confirmations and corrections of a cause are recorded as events (`cause_confirmed`, `cause_corrected`) in the incident history. Using them in later attributions is not built yet (see Known limitations).
+- **Learning.** Operator confirmations and corrections of a cause are recorded as events (`cause_confirmed`, `cause_corrected`) in the incident history. A correction can carry a rule: either set the intent of a change, or exclude an object from the causes. A rule can apply to all services or to one. The next attribution applies the rule and records `learning_applied`, citing the correction. The Learn page shows the corrections, the calibration runs and what is still open.
 
 ## 7. Architecture
 
@@ -181,13 +181,14 @@ infra/                nginx.conf, seed, latency, chaos helpers
 
 Status at the time of writing (update at freeze):
 
-- **The Learn stage is a placeholder.** Corrections are recorded, but they do not yet change later attributions.
-- **Remediation through Git is not built.** The revert-PR saga with compensation (R11) and real Git PRs are not built. Actions run on the simulated cluster.
-- **Replay does not yet store logs, spans and change events.** The scenario loader does not call the evidence ingest (`adapters/logs/evidence.py: ingest_evidence`). Until it does, attribution has no evidence to work from and declines every incident (NEEDS_REVIEW).
+- **Scenario M does not reach load shedding end to end.** Attribution declines M ("cause lies outside the mesh configuration"), so the held load-shedding step is never planned in a live run. The load-shedding path itself is tested with a recorded attribution (`tests/remediation/test_metastable.py`). Tracked in [#24](https://github.com/2021331100/sardar-ops-ai/issues/24).
+- **`metrics: prometheus` is accepted but not wired.** The Prometheus adapter (`adapters/metrics/prometheus_metrics.py`) and its breaker exist. Collect and Observe still read the fixture store, so switching the value changes nothing. Tracked in [#21](https://github.com/2021331100/sardar-ops-ai/issues/21).
+- **Revert PRs go to a local Git repository, not to GitHub.** `remediation: git_pr` runs the R11 saga (open PR, CI, approval, merge, sync, compensation) against a local repository rebuilt from each run's Git history. It needs git 2.38 or newer.
+- **Open review findings** are tracked in [#19](https://github.com/2021331100/sardar-ops-ai/issues/19) (attribution, learning), [#21](https://github.com/2021331100/sardar-ops-ai/issues/21) (SLO, ingest) and [#24](https://github.com/2021331100/sardar-ops-ai/issues/24) (remediation).
 
 Structural limitations:
 
-- **No real infrastructure.** Telemetry and change events come from fixtures. The mesh, the Kubernetes objects and the GitOps controller are simulated, so nothing touches a real cluster. The adapters for Loki, Tempo, git and real Git PRs are designed (config names exist) but not implemented. Only the Prometheus metrics adapter has a live counterpart.
+- **No real infrastructure.** Telemetry and change events come from fixtures. The mesh, the Kubernetes objects and the GitOps controller are simulated, so nothing touches a real cluster. Live Loki and Tempo adapters exist (`logs: loki`, `traces: tempo`) behind shared circuit breakers. `changes: git` is accepted in the config, but change events still come from the fixtures.
 - **One host.** SQLite in WAL mode serves two API instances and one worker on the same machine. Running on several hosts would need a Postgres store adapter (ADR-0002).
 - **Prompt-injection detection is pattern-based.** It can miss a new phrasing. The defence does not rely on it alone: the model cannot act, and every action passes the safety chain and a human.
 - **No authentication inside the app.** Roles come from the switcher, as the statement allows. The hosted demo sits behind an nginx sign-in.
