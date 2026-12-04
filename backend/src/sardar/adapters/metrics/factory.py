@@ -1,15 +1,42 @@
 """Pick the MetricsQuery adapter named in config/adapters.yaml (ports.metrics). Owner: Milon.
 
-Sagor's deps can call ``metrics_query(choice, observe_store)``; the Prometheus URL comes
-from SARDAR_PROMETHEUS_URL (default http://localhost:9090, the stack in pset_final/stack).
+``metrics_query(choice, observe_store)`` returns the adapter for one choice; the Prometheus
+URL comes from SARDAR_PROMETHEUS_URL (default http://localhost:9090, the stack in
+pset_final/stack).
+
+``SelectedObserveSource`` is what the Collect and Observe stages read (through
+``RunCatalogAdapter.observe_source``) and what the SLO routers evaluate. It reads
+``ports.metrics`` on every call, so switching the port in adapters.yaml takes effect on the
+next run without a restart (statement §19 "swap live"):
+
+- run facts and request observations always come from the store the replay filled
+  (Prometheus has no per-request records);
+- metric window samples and 72 h counters come from the selected adapter. With
+  ``prometheus`` each stored series is asked of Prometheus for the same window; the sample
+  ids stay the stored ones, so evidence links keep resolving, and only the values differ.
+
+Failover (statement §14C): when Prometheus cannot answer, the store's values are served and
+``served_by`` says so; the open ``metrics.prometheus`` breaker already shows in /ready and
+/platform/status as degraded. No data in Prometheus is not a failure: those values are
+``None`` (no data), never zero and never silently replaced.
 """
 from __future__ import annotations
 
+import logging
 import os
+from dataclasses import replace
+from datetime import datetime
 from functools import lru_cache
+from typing import Any
 
 from sardar.adapters.ingest.observe_store import ObserveStore
-from sardar.adapters.metrics.prometheus_metrics import PrometheusMetrics
+from sardar.adapters.metrics.prometheus_metrics import MetricsUnavailable, PrometheusMetrics
+from sardar.app.config import load_yaml
+from sardar.domain.slo.counters import CounterSeries, Timeline
+from sardar.domain.types import MetricSample
+
+log = logging.getLogger(__name__)
+CHOICES = ("fixture", "prometheus")
 
 
 @lru_cache(maxsize=4)
@@ -24,3 +51,78 @@ def metrics_query(choice: str, observe: ObserveStore):
         url = os.environ.get("SARDAR_PROMETHEUS_URL", "http://localhost:9090")
         return _prometheus(url, str(observe.db_path))
     raise ValueError(f"unknown metrics adapter {choice!r} (fixture | prometheus)")
+
+
+def selected_metrics_choice() -> str:
+    choice = str((load_yaml("adapters").get("ports") or {}).get("metrics", "fixture"))
+    if choice not in CHOICES:
+        raise ValueError(f"config/adapters.yaml: ports.metrics {choice!r} is not one of {CHOICES}")
+    return choice
+
+
+class SelectedObserveSource:
+    """ObserveSource whose series reads go to the adapter ``ports.metrics`` names."""
+
+    def __init__(self, store: ObserveStore, choice: str | None = None) -> None:
+        self.store = store
+        self._fixed = choice               # tests pin a choice; None = read adapters.yaml each call
+        self.served_by = "fixture"         # who answered the last series read
+
+    @property
+    def db_path(self):
+        return self.store.db_path
+
+    def choice(self) -> str:
+        return self._fixed or selected_metrics_choice()
+
+    def _prom(self) -> PrometheusMetrics | None:
+        return metrics_query("prometheus", self.store) if self.choice() == "prometheus" else None
+
+    # ---- facts and requests: always the replayed store
+
+    def run_facts(self, run_id: str) -> dict[str, Any] | None:
+        return self.store.run_facts(run_id)
+
+    def requests(self, run_id: str, start: datetime, end: datetime, service: str | None = None) -> list:
+        return self.store.requests(run_id, start, end, service)
+
+    def get_run(self, run_id: str) -> dict[str, Any] | None:
+        return self.store.get_run(run_id)
+
+    # ---- series: the selected adapter
+
+    def _failover(self, exc: MetricsUnavailable) -> None:
+        self.served_by = f"fixture (failover: {exc})"
+        log.warning("metrics port prometheus unavailable, serving the replayed store: %s", exc)
+
+    def all_samples(self, run_id: str) -> list[MetricSample]:
+        stored = self.store.all_samples(run_id)
+        prom = self._prom()
+        if prom is None:
+            self.served_by = "fixture"
+            return stored
+        try:
+            out = [replace(m, value=prom.window_value(m.name, m.labels, m.window_start, m.window_end))
+                   for m in stored]
+        except MetricsUnavailable as exc:
+            self._failover(exc)
+            return stored
+        self.served_by = "prometheus"
+        return out
+
+    def counters(self, run_id: str) -> tuple[Timeline, list[CounterSeries]] | None:
+        stored = self.store.counters(run_id)
+        prom = self._prom()
+        if prom is None or stored is None:
+            self.served_by = "fixture"
+            return stored
+        timeline, series = stored
+        try:
+            out = [replace(s, values=prom.counter_values(s.name, s.labels, timeline.time_of(0),
+                                                         timeline.step_seconds, timeline.points))
+                   for s in series]
+        except MetricsUnavailable as exc:
+            self._failover(exc)
+            return stored
+        self.served_by = "prometheus"
+        return timeline, out
