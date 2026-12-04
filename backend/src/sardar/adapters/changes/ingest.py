@@ -2,7 +2,9 @@
 
 Milon's replay imports this by name. ``records`` is either part 1 ``config_revisions`` or
 advanced ``change_events``; the shape tells which, and so which sources were searched.
-``context`` may carry ``declared_emergency_pattern``; without it the ACL default applies.
+``context`` may carry ``declared_emergency_pattern`` and ``remediation_attempt`` (a remediation that
+was already applied is a change too); without it the ACL default applies. ``records`` may also be the
+whole payload, ``{"config_revisions" | "change_events": [...], "context": {...}}``.
 """
 
 from __future__ import annotations
@@ -16,6 +18,9 @@ from sardar.domain.types import ChangeEvent, ScenarioRun
 
 
 def as_payload(records: Any, context: dict | None = None) -> dict:
+    if isinstance(records, dict):  # a whole payload: {"config_revisions" | "change_events": [...], "context": {...}}
+        rows = records.get("config_revisions") or records.get("change_events") or []
+        return as_payload(rows, {**(records.get("context") or {}), **(context or {})})
     rows = [r for r in records or [] if isinstance(r, dict)]
     key = (
         "config_revisions"

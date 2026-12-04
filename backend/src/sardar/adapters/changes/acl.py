@@ -140,18 +140,50 @@ def from_change_event(rec: dict, run_id: str, pattern: str = DEFAULT_EMERGENCY_P
     return ev
 
 
+def from_remediation_attempt(rec: dict, run_id: str, earlier: list[dict]) -> dict:
+    """A remediation that was already applied (``context.remediation_attempt``) is a change too.
+
+    The record names the action, the target and the value it applied, not the field. A roll_back
+    restores what the latest earlier change on that target replaced, so the field and the value it
+    replaced are read from that change when its previous value is the one applied.
+    """
+    ev = _base(run_id, "remediation", rec)
+    kind, _, name = str(rec.get("target") or "").partition("/")
+    applied = rec.get("applied_value")
+    at = parse_ts(rec.get("at"))
+    before = [c for c in earlier if c["object_kind"] == kind and c["object_name"] == name
+              and c["field"] and c["at"] is not None and (at is None or c["at"] <= at)]
+    undone = max((c for c in before if str(c["previous"]) == str(applied)), key=lambda c: c["at"], default=None)
+    action = rec.get("action") or "remediation"
+    ev.update(
+        at=at, object_kind=kind or None, object_name=name or None,
+        field=undone["field"] if undone else None,
+        previous=undone["current"] if undone else None, current=applied,
+        author=rec.get("actor") or "remediation", actor_type=actor_type(rec.get("actor") or "remediation-bot"),
+        message=" ".join(str(x) for x in (action, rec.get("target"), "->", applied,
+                                          f"(undoes {undone['id']})" if undone else None,
+                                          f"({rec['note']})" if rec.get("note") else None) if x is not None),
+    )
+    return ev
+
+
 def normalise_changes(data: dict, run_id: str) -> list[dict]:
     """All change records in a fixture, oldest first."""
-    pattern = (data.get("context") or {}).get("declared_emergency_pattern") or DEFAULT_EMERGENCY_PATTERN
+    context = data.get("context") or {}
+    pattern = context.get("declared_emergency_pattern") or DEFAULT_EMERGENCY_PATTERN
     if "config_revisions" in data:
         events = [from_config_revision(r, run_id, pattern) for r in data["config_revisions"]]
     else:
         events = [from_change_event(r, run_id, pattern) for r in data.get("change_events", [])]
+    attempts = context.get("remediation_attempt")
+    for rec in [attempts] if isinstance(attempts, dict) else list(attempts or []):
+        events.append(from_remediation_attempt(rec, run_id, events))
     return sorted(events, key=lambda e: (e["at"] is None, e["at"] or 0))
 
 
 def searched_sources(data: dict) -> list[str]:
     """Every source this adapter queried, whether or not it returned anything."""
+    remediation = ["remediation"] if (data.get("context") or {}).get("remediation_attempt") else []
     if "config_revisions" in data:
-        return ["git"]
-    return ["git", "gitops", "k8s_audit", "feature_flag"]
+        return ["git", *remediation]
+    return ["git", "gitops", "k8s_audit", "feature_flag", *remediation]

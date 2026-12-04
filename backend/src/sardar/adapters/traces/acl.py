@@ -39,6 +39,15 @@ def from_fixture_span(rec: dict, run_id: str) -> dict:
     }
 
 
+def _duration(sp: dict) -> dict:
+    """``duration_ms`` from the span's start and end, when both are present (latency evidence)."""
+    try:
+        start, end = int(sp.get("startTimeUnixNano")), int(sp.get("endTimeUnixNano"))
+    except (TypeError, ValueError):
+        return {}
+    return {"duration_ms": round((end - start) / 1_000_000, 3)} if end >= start else {}
+
+
 def from_otlp_traces(payload: dict, run_id: str) -> list[dict]:
     spans: list[dict] = []
     for rs in payload.get("resourceSpans", []):
@@ -59,7 +68,8 @@ def from_otlp_traces(payload: dict, run_id: str) -> list[dict]:
                         (sp.get("status") or {}).get("code"), STATUS_CODE, "STATUS_CODE_", "UNSET"
                     ),
                     "attributes": {**attrs, "span.name": sp.get("name"),
-                                   "start_unix_nano": sp.get("startTimeUnixNano")},
+                                   "start_unix_nano": sp.get("startTimeUnixNano"),
+                                   **_duration(sp)},
                 })
     return spans
 
