@@ -115,7 +115,7 @@ export function Shell() {
       <div className="flex min-w-0 flex-1 flex-col">
         <EnvironmentBar />
         <DegradedBanner />
-        <main className="min-h-0 flex-1 overflow-auto p-6">
+        <main className="relative min-h-0 flex-1 overflow-auto p-6">
           <Outlet />
         </main>
       </div>
