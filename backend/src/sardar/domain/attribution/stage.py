@@ -9,11 +9,19 @@ from __future__ import annotations
 from datetime import timedelta
 
 from sardar.domain.attribution.classify import expected_metrics
+from sardar.domain.attribution.enrich import enrich
 from sardar.domain.attribution.rank import ATTRIBUTED
 from sardar.domain.attribution.service import REQUEST_COUNTER, AttributionInputs, attribute
 from sardar.domain.codec import to_jsonable
 from sardar.domain.events import EventType
-from sardar.domain.ports import ChangeEventSource, IncidentCommand, LogQuery, MetricsQuery, TraceQuery
+from sardar.domain.ports import (
+    ChangeEventSource,
+    IncidentCommand,
+    LogQuery,
+    MetricsQuery,
+    Reasoning,
+    TraceQuery,
+)
 from sardar.domain.types import MetricSample, PipelineContext, StageResult, Status
 
 ACTOR = "sardar-attribution"
@@ -31,6 +39,7 @@ class AttributeStage:
         command: IncidentCommand | None = None,
         metrics: MetricsQuery | None = None,
         config: dict | None = None,
+        reasoning: Reasoning | None = None,
     ) -> None:
         self.logs = logs
         self.traces = traces
@@ -38,6 +47,7 @@ class AttributeStage:
         self.command = command
         self.metrics = metrics
         self.config = config or {}
+        self.reasoning = reasoning
 
     def _metric_names(self) -> list[str]:
         names = {REQUEST_COUNTER}
@@ -71,12 +81,21 @@ class AttributeStage:
         )
         outcome = attribute(inputs, failure_window_points=int(self.config.get("failure_window_points", 60)))
         att = outcome.attribution
+        guardrail_events: list[dict] = []
+        if self.reasoning is not None:
+            served = {r.id for r in [*inputs.spans, *inputs.logs, *inputs.changes, *inputs.metrics]}
+            cause_change = next(
+                (c for c in inputs.changes if att.cause and c.id == att.cause.change_event_id), None
+            )
+            att, guardrail_events = enrich(att, self.reasoning, served.__contains__, cause_change)
         ctx.attribution = att
 
         incident = ctx.incident
         if incident is not None and self.command is not None:
             if incident.status in (Status.DETECTED, Status.RESOLVED, Status.NEEDS_REVIEW):
                 self.command.transition(incident.id, Status.ATTRIBUTING, "attribution started", ACTOR, ROLE)
+            for payload in guardrail_events:
+                self.command.record(incident.id, EventType.GUARDRAIL_TRIGGERED, ACTOR, ROLE, payload)
             for ref, patterns in outcome.injection:
                 self.command.record(
                     incident.id,

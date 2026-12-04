@@ -80,7 +80,7 @@ class _Incident:
     status = Status.DETECTED
 
 
-def run_stage(data: dict, with_incident: bool = True):
+def run_stage(data: dict, with_incident: bool = True, reasoning=None):
     run_id = "RUN-T"
     logs, traces, changes = FixtureLogQuery(), FixtureTraceQuery(), FixtureChangeSource()
     logs.load(run_id, data)
@@ -94,7 +94,9 @@ def run_stage(data: dict, with_incident: bool = True):
     run = ScenarioRun(run_id, "T", None, "corrected", start, end, end)
     ctx = PipelineContext(run=run, incident=_Incident() if with_incident else None, anomaly=None)
     command = FakeCommand()
-    stage = AttributeStage(logs, traces, changes, command=command, metrics=FakeMetrics(data, run_id))
+    stage = AttributeStage(
+        logs, traces, changes, command=command, metrics=FakeMetrics(data, run_id), reasoning=reasoning
+    )
     result = stage.run(ctx)
     store = {
         EvidenceKind.LOG: lambda i: logs.get(run_id, i),
@@ -151,3 +153,63 @@ def test_no_incident_still_sets_attribution(load_fixture, case_A):
     att, _, command, _ = run_stage(load_fixture("corrected/" + case_A["fixture"]), with_incident=False)
     assert att.verdict == "attributed"
     assert command.recorded == []
+
+
+# ---- reasoning: the model may add intent and narrative, never the verdict ----------
+
+
+class FakeModel:
+    """Valid answers that cite only ids taken from the request payload."""
+
+    def __init__(self, invent_id: bool = False) -> None:
+        self.invent_id = invent_id
+
+    def complete(self, task, payload, schema):
+        import json
+
+        from sardar.domain.types import ReasoningResult
+
+        ids = payload.get("evidence_ids", [])[:2] + (["LOG-INVENTED-1"] if self.invent_id else [])
+        if task == "assess_intent":
+            out = {"intent": "mistake", "reason": "limit lowered with no change record", "evidence": ids}
+        else:
+            out = {"narrative": "Model narrative.", "unknowns": [], "evidence": ids}
+        return ReasoningResult(json.dumps(out), out, "claude-sonnet-5-5", 100, 20, None)
+
+
+def test_model_adds_intent_and_narrative_but_not_the_verdict(load_fixture, case_A):
+    data = load_fixture("corrected/" + case_A["fixture"])
+    plain, *_ = run_stage(data)
+    att, _, command, _ = run_stage(data, reasoning=FakeModel())
+    assert att.produced_by == "llm"
+    assert att.narrative == "Model narrative." and att.intent == "mistake"
+    assert (att.verdict, att.cause) == (plain.verdict, plain.cause)
+    assert EventType.GUARDRAIL_TRIGGERED not in [t for t, _ in command.recorded]
+
+
+def test_invented_evidence_is_rejected_and_rules_text_kept(load_fixture, case_A):
+    data = load_fixture("corrected/" + case_A["fixture"])
+    plain, *_ = run_stage(data)
+    att, _, command, _ = run_stage(data, reasoning=FakeModel(invent_id=True))
+    assert att.narrative == plain.narrative and att.produced_by == "rules"
+    rejected = [p for t, p in command.recorded if t == EventType.GUARDRAIL_TRIGGERED]
+    assert rejected and all(p["layer"] == "output" and p["guard"] == "evidence_exists" for p in rejected)
+    assert all("LOG-INVENTED-1" in p["raw"] for p in rejected)  # raw answer preserved
+
+
+def test_fault_adapter_never_changes_the_attribution(load_fixture, case_A, pset_dir):
+    from sardar.adapters.reasoning.fault_adapter import FaultReasoning
+
+    data = load_fixture("corrected/" + case_A["fixture"])
+    plain, *_ = run_stage(data)
+    fault = FaultReasoning(pset_dir / "fixtures" / "agentic" / "llm-faults.json")
+    att, _, command, _ = run_stage(data, reasoning=fault)
+    assert (att.verdict, att.cause, att.narrative) == (plain.verdict, plain.cause, plain.narrative)
+    assert [t for t, _ in command.recorded].count(EventType.GUARDRAIL_TRIGGERED) == 2
+
+
+def test_rules_reasoning_keeps_rules_label(load_fixture, case_A):
+    from sardar.adapters.reasoning.rules_adapter import RulesReasoning
+
+    att, *_ = run_stage(load_fixture("corrected/" + case_A["fixture"]), reasoning=RulesReasoning())
+    assert att.produced_by == "rules" and att.verdict == "attributed"
