@@ -16,6 +16,7 @@ dependencies = [
   "anthropic>=0.40",
   "opentelemetry-api>=1.27,<2",
   "opentelemetry-sdk>=1.27,<2",
+  "tzdata>=2024.1",  # IANA zones for zoneinfo where the OS has none (Windows): sync windows in Asia/Dhaka
 ]
 
 [project.optional-dependencies]
