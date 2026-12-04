@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from sardar.adapters.store.migrate import connect
-from sardar.domain.codec import iso, parse_dt, to_jsonable
+from sardar.adapters.store.sqlite_store import SqliteStore
+from sardar.domain.codec import iso, parse_dt
 from sardar.domain.events import DomainEvent
 from sardar.domain.slo.counters import CounterSeries, Timeline, label_match
 from sardar.domain.slo.export import selector
@@ -25,27 +26,6 @@ from sardar.domain.types import MetricSample, RequestObservation, ScenarioRun
 
 def _ts(value: datetime) -> str:
     return iso(value)
-
-
-def _append_event(conn: sqlite3.Connection, e: DomainEvent, jobs: list[dict[str, Any]]) -> None:
-    """Write one platform event and its outbox jobs on ``conn``.
-
-    Same rows as Sagor's ``SqliteStore.append`` writes (events, outbox), done here only so they
-    share the run's transaction. Platform events have no incident projection, so none is needed.
-    """
-    conn.execute(
-        "INSERT INTO events(id, entity_id, entity_type, type, actor, role, ts, payload_json, correlation_id) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (e.id, e.entity_id, e.entity_type, e.type, e.actor, e.role, iso(e.ts),
-         json.dumps(to_jsonable(e.payload), sort_keys=True), e.correlation_id),
-    )
-    now = iso(datetime.now(UTC))
-    for i, job in enumerate(jobs):
-        conn.execute(
-            "INSERT INTO outbox(id, event_id, topic, payload_json, created_at) VALUES (?, ?, ?, ?, ?)",
-            (job.get("id") or f"{e.id}-job{i}", job.get("event_id", e.id), job["topic"],
-             json.dumps(to_jsonable(job.get("payload", {})), sort_keys=True), now),
-        )
 
 
 class ObserveStore:
@@ -86,7 +66,8 @@ class ObserveStore:
         ``run_pipeline`` job will ever pick up."""
         with self._tx() as conn:
             if event is not None:
-                _append_event(conn, event, list(jobs))
+                # Sagor's store writes the event and outbox rows on our connection (CONTRACTS §4)
+                SqliteStore(self.db_path).append_on(conn, [event], list(jobs))
             conn.execute(
                 "INSERT INTO scenario_runs(id, scenario, title, part, source_file, seed, reading, window_start, "
                 "window_end, sim_now, requests_per_second, context_json, counts_json, created_at, created_by) "

@@ -334,7 +334,7 @@ def service_report(service: str, run_id: str | None = None) -> dict:
     long_window = long_window_doc(doc["id"], cfg, source)
     return {"service": service, "run_id": doc["id"], "scenario": doc["scenario"], "part": doc["part"],
             "config_version": cfg.slo.version, "window": window, "long_window": long_window,
-            "metrics_port": source.choice(), "metrics_served_by": source.served_by}
+            "metrics_port": source.choice(), "metrics_served_by": source.answered_by()}
 
 
 @router.get("/incidents/{incident_id}/impact")

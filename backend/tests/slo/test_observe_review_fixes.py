@@ -118,16 +118,17 @@ def test_prometheus_outage_fails_over_to_the_store(env, prom):
 
 
 def test_a_failover_stays_visible_after_a_later_read_succeeds(env, prom):
-    """The SLO report reads samples then counters; a failover in the first must not be
-    hidden by the second answering from Prometheus."""
+    """One SLO report makes several series reads; a failover in an early one must not be
+    hidden by a later one that Prometheus answered."""
     replay, observe, _ = env
     run_id = replay.replay("I", seed=None, reading="corrected", actor="sre-demo", role="sre")["id"]
     source = SelectedObserveSource(observe, choice="prometheus")
     prom.down = True
-    source.all_samples(run_id)
+    assert source.counters(run_id) == observe.counters(run_id)
     prom.down = False
     source._prom().breaker.record_success()            # Prometheus is back: breaker closes
     source.counters(run_id)
+    assert source.served_by == "prometheus"
     assert source.answered_by().startswith("fixture (failover:")
 
 
