@@ -20,6 +20,7 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import dataclass
 
+from ..correlate.labels import normalise_service
 from ..types import Attribution, ChangeEvent, EvidenceKind, EvidenceRef, RuledOut
 
 INTENT = "intent"
@@ -51,7 +52,8 @@ class LearnedRule:
             d.get("message_prefix") or None,
             d.get("intent") or None,
             d.get("object_ref") or None,
-            d.get("service") or None,
+            # stored in the same form the incident's service is compared in (Payments-API, an FQDN)
+            normalise_service(d.get("service")) or None,
         )
         if kind == INTENT and (
             rule.intent not in ("mistake", "deliberate_mitigation", "unknown")
@@ -83,7 +85,8 @@ def apply_learning(
     att: Attribution, rules: list[LearnedRule], changes: dict[str, ChangeEvent], service: str | None
 ) -> tuple[Attribution, list[Applied]]:
     applied: list[Applied] = []
-    scoped = [r for r in rules if r.service is None or r.service == service]
+    here = normalise_service(service) if service else None
+    scoped = [r for r in rules if r.service is None or normalise_service(r.service) == here]
 
     # 1. excluded objects leave the candidate list for ruled-out, with the correction cited
     excluded = {r.object_ref: r for r in scoped if r.kind == EXCLUDE_OBJECT}
@@ -120,12 +123,24 @@ def apply_learning(
         cause = att.cause if att.cause is not None and att.cause.object_ref not in excluded else None
         verdict = att.verdict
         missing = list(att.missing_evidence)
+        explained = {}
         if att.cause is not None and cause is None:
             # the rules' cause was excluded: decline rather than promote an unproven runner-up
             verdict = "declined"
             missing.append(
                 "the ranked cause was excluded by an operator correction; no other candidate is proven"
             )
+            rule = excluded[att.cause.object_ref]
+            # the intent and narrative described the excluded cause; they must not outlive it
+            explained = {
+                "intent": None,
+                "intent_reason": None,
+                "narrative": (
+                    f"No cause is attributed. The ranked cause, {att.cause.object_ref} {att.cause.field}, "
+                    f"was excluded by operator correction {rule.correction_id} ({rule.rationale}); "
+                    "no other candidate is proven."
+                ),
+            }
         att = dataclasses.replace(
             att,
             candidates=keep,
@@ -133,6 +148,7 @@ def apply_learning(
             cause=cause,
             verdict=verdict,
             missing_evidence=missing,
+            **explained,
         )
 
     # 2. intent of the cause change

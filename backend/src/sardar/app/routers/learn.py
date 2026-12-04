@@ -8,6 +8,7 @@ GET  /incidents/{id}/review    post-incident review as markdown
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Header
@@ -60,26 +61,35 @@ def run_calibration(x_role: Role, x_actor: Actor, seed: int | None = None) -> di
     return next(r for r in _learning().calibrations() if r["id"] == rid)
 
 
+def _learning_events() -> list:
+    """Only learning_applied events: queried by type when the store can, else paged with a guard."""
+    events_since = getattr(store(), "events_since", None)
+    if events_since is not None:
+        return events_since([str(EventType.LEARNING_APPLIED)], datetime(1970, 1, 1, tzinfo=UTC))
+    out, after = [], 0
+    while True:
+        page = store().stream(after_seq=after, limit=500)
+        out += [e for e in page if e.type == EventType.LEARNING_APPLIED]
+        nxt = page[-1].seq if page else None
+        if not page or nxt is None or nxt <= after:  # a cursor that does not move would loop forever
+            return out
+        after = nxt
+
+
 def _applications() -> dict[str, list[dict]]:
     """learning_applied events across all incidents, grouped by correction id."""
     out: dict[str, list[dict]] = {}
-    after = 0
-    while True:
-        page = store().stream(after_seq=after, limit=500)
-        if not page:
-            return out
-        for e in page:
-            if e.type == EventType.LEARNING_APPLIED:
-                out.setdefault(str(e.payload.get("correction_id")), []).append(
-                    {
-                        "incident_id": e.entity_id,
-                        "decision": e.payload.get("decision"),
-                        "before": e.payload.get("before"),
-                        "after": e.payload.get("after"),
-                        "at": iso(e.ts),
-                    }
-                )
-        after = page[-1].seq or after
+    for e in _learning_events():
+        out.setdefault(str(e.payload.get("correction_id")), []).append(
+            {
+                "incident_id": e.entity_id,
+                "decision": e.payload.get("decision"),
+                "before": e.payload.get("before"),
+                "after": e.payload.get("after"),
+                "at": iso(e.ts),
+            }
+        )
+    return out
 
 
 @router.get("/learn/corrections")
