@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -43,9 +44,14 @@ def _row_to_event(row: tuple) -> DomainEvent:
     )
 
 
+PROBE_WAIT_MS = 5000   # same as every write's busy_timeout (migrate.connect)
+PROBE_RECHECK_S = 5.0  # after a failed full probe: lock-only checks without waiting
+
+
 class SqliteStore:
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
+        self._probe_failed_at = float("-inf")
 
     # ------------------------------------------------------------ plumbing
     @contextmanager
@@ -142,10 +148,26 @@ class SqliteStore:
         return [_row_to_event(r) for r in rows]
 
     def healthy(self) -> bool:
-        """True when the store can be read and the write lock can be taken (fail-closed check, R17)."""
+        """True when the store can be read and a write would get the lock (fail-closed check, R17).
+
+        The probe waits as long as a real write does (busy_timeout 5 s). Under demo load the worker and a
+        replay hold the write lock for up to ~3 s, so a shorter wait refused healthy writes. After a full
+        probe fails, the next PROBE_RECHECK_S seconds only try the lock without waiting: a held lock
+        (make chaos-db-lock) answers at once instead of stalling every 2 s poll, and a released lock is
+        seen at once. Errors only ever return False, so the check stays fail-closed.
+        """
+        recheck = time.monotonic() - self._probe_failed_at < PROBE_RECHECK_S
+        ok = self._probe(0 if recheck else PROBE_WAIT_MS)
+        if ok:
+            self._probe_failed_at = float("-inf")
+        elif not recheck:
+            self._probe_failed_at = time.monotonic()
+        return ok
+
+    def _probe(self, wait_ms: int) -> bool:
         try:
             with self._conn() as conn:
-                conn.execute("PRAGMA busy_timeout=500")  # a probe must answer fast, not wait 5 s for the lock
+                conn.execute(f"PRAGMA busy_timeout={int(wait_ms)}")
                 conn.execute("SELECT 1 FROM events LIMIT 1").fetchall()
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute("ROLLBACK")
@@ -203,6 +225,20 @@ class SqliteStore:
     def list_incidents(
         self, *, severity: str | None = None, status: str | None = None, service: str | None = None
     ) -> list[Incident]:
+        docs = self._list_docs(severity=severity, status=status, service=service)
+        return [incident_from_doc(json.loads(d)) for d in docs]
+
+    def list_incidents_json(
+        self, *, severity: str | None = None, status: str | None = None, service: str | None = None
+    ) -> str:
+        """The same list as a JSON array, joined from the stored projection docs without parsing them.
+
+        GET /api/incidents is the platform's own latency SLO route and is polled every 2 s by the UI; the
+        doc_json is exactly incident_to_doc(incident), so a parse and re-encode per row is wasted CPU.
+        """
+        return "[" + ",".join(self._list_docs(severity=severity, status=status, service=service)) + "]"
+
+    def _list_docs(self, *, severity: str | None, status: str | None, service: str | None) -> list[str]:
         where, args = [], []
         for col, value in (("severity", severity), ("status", status), ("service", service)):
             if value is not None:
@@ -213,8 +249,7 @@ class SqliteStore:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY opened_at DESC, id DESC"
         with self._conn() as conn:
-            rows = conn.execute(sql, args).fetchall()
-        return [incident_from_doc(json.loads(r[0])) for r in rows]
+            return [r[0] for r in conn.execute(sql, args).fetchall()]
 
     def incidents_by_signature(self, signature: str) -> list[Incident]:
         with self._conn() as conn:

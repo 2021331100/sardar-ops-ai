@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Header, Query
+from fastapi import APIRouter, Header, Query, Response
 from pydantic import BaseModel, Field
 
 from sardar.app.deps import incident_command, require_writable, store
@@ -46,16 +46,17 @@ def _require_human(role: str, action: str) -> None:
 _require_writable = require_writable  # shared fail-closed guard (app/deps.py)
 
 
-@router.get("/incidents")
+@router.get("/incidents", response_model=list[dict])
 def list_incidents(
     severity: str | None = None, status: str | None = None, service: str | None = None
-) -> list[dict]:
-    rows = store().list_incidents(
+) -> Response:
+    # the stored projection docs go out as they are (own latency SLO route, polled every 2 s)
+    body = store().list_incidents_json(
         severity=_enum(Severity, severity, "severity"),
         status=_enum(Status, status, "status"),
         service=service,
     )
-    return [incident_to_doc(i) for i in rows]
+    return Response(content=body, media_type="application/json")
 
 
 @router.get("/incidents/{incident_id}")
