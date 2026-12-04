@@ -165,7 +165,11 @@ export function Table<T>({
           {sorted.length === 0 ? (
             <tr>
               <td colSpan={colCount} className="p-0">
-                {empty ?? <Empty title="No rows to show." />}
+                {typeof empty === "string" ? (
+                  <div className="px-4 py-6 text-center text-text-2">{empty}</div>
+                ) : (
+                  (empty ?? <Empty title="No rows to show." />)
+                )}
               </td>
             </tr>
           ) : (

@@ -1,6 +1,7 @@
 // Owner: Ebratul. Plan & actions tab: the recovery ladder, the safety chain per step, approvals,
-// dry run and idempotent execute (R4, R5, R15). The server decides; this tab shows why.
-import { useMemo, useState } from "react";
+// dry run and idempotent execute (R4, R5, R15), and the Git-first saga (R11). The server decides;
+// this tab shows why.
+import { useMemo, useState, type ReactNode } from "react";
 import { api } from "../../api/client";
 import { useRole } from "../../app/role";
 import {
@@ -34,6 +35,7 @@ import {
   useHistory,
   useIncident,
   usePlans,
+  useSagas,
   useWrite,
   verdictLabel,
   verdictTone,
@@ -42,8 +44,10 @@ import {
   type Plan,
   type PlanAction,
   type ProposeResult,
+  type Saga,
 } from "./api";
 import { ActionArgs, ErrorBanner, GuardChain } from "./parts";
+import { DiffBlock, SagaPanel, SagaStatusBadge } from "./SagaPanel";
 
 const PROPOSABLE = ["ATTRIBUTED", "PLANNING"];
 const EXECUTABLE = ["PLANNING", "AWAITING_APPROVAL", "EXECUTING"];
@@ -62,6 +66,7 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
   const plans = usePlans(incidentId);
   const controls = useControls();
   const history = useHistory(incidentId);
+  const sagas = useSagas(incidentId);
 
   const [planId, setPlanId] = useState<string | null>(null);
   const [keys, setKeys] = useState<Record<string, string>>({});
@@ -69,7 +74,7 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
   const [refusal, setRefusal] = useState<ErrorInfo | null>(null);
   const [deciding, setDeciding] = useState<{ action: PlanAction; decision: Decision } | null>(null);
   const [editing, setEditing] = useState<PlanAction | null>(null);
-  const [resuming, setResuming] = useState(false);
+  const [resuming, setResuming] = useState<"plain" | "git" | null>(null);
 
   const all = plans.data ?? [];
   const plan: Plan | undefined = all.find((p) => p.id === planId) ?? all[all.length - 1];
@@ -111,11 +116,23 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
     incidentId,
   );
 
-  const keyFor = (a: PlanAction) => keys[a.id] ?? newIdempotencyKey(a.id);
+  const sagaOf = (a: PlanAction): Saga | undefined =>
+    [...(sagas.data ?? [])].reverse().find((sg) => sg.action_id === a.id);
+  /**
+   * One idempotency key per intended effect; a retry of the same effect reuses it. A revert PR has two
+   * effects (open the PR, then merge it once approved), so each phase gets its own key.
+   */
+  const slot = (a: PlanAction) => {
+    if (a.kind !== "open_revert_pr") return a.id;
+    const sg = sagaOf(a);
+    return `${a.id}:${!sg || sg.status === "compensated" ? `open-${sagas.data?.length ?? 0}` : "merge"}`;
+  };
+  const keyFor = (a: PlanAction) => keys[slot(a)] ?? newIdempotencyKey(a.id);
 
   const run = async (action: PlanAction, dryRun: boolean) => {
     const key = keyFor(action);
-    if (!dryRun) setKeys((k) => ({ ...k, [action.id]: key })); // a retry reuses the key
+    const s = slot(action);
+    if (!dryRun) setKeys((k) => ({ ...k, [s]: key })); // a retry reuses the key
     setRefusal(null);
     try {
       const out = await execute.mutateAsync({ action, key, dryRun });
@@ -125,6 +142,10 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
       setRefusal(errorInfo(e));
     }
   };
+
+  const gitAction = plan?.actions.find((a) => a.kind === "open_revert_pr");
+  const gitSaga = gitAction ? sagaOf(gitAction) : undefined;
+  const gitPath = isLatest && gitAction && (!gitSaga || gitSaga.status === "compensated") ? gitAction : undefined;
 
   if (incident.isLoading || plans.isLoading) return <Skeleton variant="rows" count={6} label="Loading the plan" />;
   if (incident.error || plans.error) return <ErrorBanner title="Could not load the plan" error={incident.error ?? plans.error} />;
@@ -153,9 +174,16 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
           tone="danger"
           title="Escalated to a human"
           action={
-            <Button onClick={() => setResuming(true)} disabledReason={roleBlock(role, "Resume")}>
-              Resume planning
-            </Button>
+            <div className="flex gap-1.5">
+              {gitPath && (
+                <Button variant="primary" onClick={() => setResuming("git")} disabledReason={roleBlock(role, "Resume")}>
+                  Resume through Git
+                </Button>
+              )}
+              <Button onClick={() => setResuming("plain")} disabledReason={roleBlock(role, "Resume")}>
+                Resume planning
+              </Button>
+            </div>
           }
         >
           {escalation?.payload?.reason ?? "The agent stopped and handed this incident over."}
@@ -165,6 +193,12 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
               Guard: <Mono>{escalation.payload.guard.guard}</Mono>
               {escalation.payload.guard.detail?.error && <> ({String(escalation.payload.guard.detail.error)})</>}
             </>
+          )}
+          {gitPath && (
+            <span className="mt-1 block text-text-2">
+              A Git path is in the plan: <Mono>open_revert_pr</Mono> proposes the same field-level revert as a PR that the
+              GitOps controller syncs after a named human merges it, so nothing fights the controller.
+            </span>
           )}
         </Banner>
       )}
@@ -227,6 +261,13 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
             />
           </Panel>
 
+          {plan.ladder?.basis?.state === "cause_removed_symptom_persists" && (
+            <Banner tone="warning" title="Cause removed, symptom persists">
+              {String(plan.ladder.basis.state_note ?? "")}. The same revert is not offered again; a held load-shedding
+              step lets the upstream drain instead of looping.
+            </Banner>
+          )}
+
           <ErrorBanner
             title={refusal ? `Refused: ${refusal.code}` : ""}
             info={refusal}
@@ -234,7 +275,11 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
           />
           {last && <OutcomeBanner last={last} />}
 
-          <Panel title="Steps" description={`${plan.actions.length} steps`} flush>
+          {sagas.data && sagas.data.some((sg) => sg.plan_id === plan.id || isLatest) && (
+            <SagaPanel sagas={sagas.data} action={gitAction} />
+          )}
+
+          <Panel title="Steps" description={`${plan.actions.length} steps, least invasive first`} flush>
             <Table
               label="Plan steps"
               rows={plan.actions}
@@ -250,10 +295,36 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
                 busy: execute.isPending,
                 onDecide: (action, decision) => setDeciding({ action, decision }),
                 onRun: run,
-                onEdit: setEditing,
-                keyOf: (a) => keys[a.id],
+                keyOf: (a) => keys[slot(a)],
+                sagaOf,
               })}
-              renderExpanded={(a) => <StepDetail action={a} />}
+              renderExpanded={(a) => (
+                <StepDetail
+                  action={a}
+                  tools={
+                    a.kind !== "escalate" && a.kind !== "ask_operator" ? (
+                      <>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabledReason={isLatest ? roleBlock(role, "Editing a plan") : "This is an older plan version"}
+                          onClick={() => setEditing(a)}
+                        >
+                          Edit step
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabledReason={isLatest ? undefined : "This is an older plan version"}
+                          loading={execute.isPending}
+                          onClick={() => run(a, true)}
+                        >
+                          {a.kind === "open_revert_pr" ? "Preview PR" : "Dry run"}
+                        </Button>
+                      </>
+                    ) : null
+                  }
+                />
+              )}
               empty="This plan has no steps."
             />
           </Panel>
@@ -285,19 +356,25 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
       </ConfirmDialog>
 
       <ConfirmDialog
-        open={resuming}
+        open={resuming !== null}
         onCancel={() => {
-          setResuming(false);
+          setResuming(null);
           resume.reset();
         }}
-        title="Resume planning"
-        description="The incident goes back to PLANNING. The escalation reason stays in the history."
-        confirmLabel="Resume"
+        title={resuming === "git" ? "Resume and open the revert PR" : "Resume planning"}
+        description={
+          resuming === "git"
+            ? "The incident goes back to PLANNING and the open_revert_pr step runs: a branch, a PR and CI. Nothing reaches the cluster until a named human merges it."
+            : "The incident goes back to PLANNING. The escalation reason stays in the history."
+        }
+        confirmLabel={resuming === "git" ? "Resume and open PR" : "Resume"}
         error={errorInfo(resume.error)?.message}
-        loading={resume.isPending}
+        loading={resume.isPending || execute.isPending}
         onConfirm={async (reason) => {
           await resume.mutateAsync(reason);
-          setResuming(false);
+          const git = resuming === "git" ? gitPath : undefined;
+          setResuming(null);
+          if (git) await run(git, false);
         }}
       />
 
@@ -330,8 +407,20 @@ interface ColumnArgs {
   busy: boolean;
   onDecide: (a: PlanAction, d: Decision) => void;
   onRun: (a: PlanAction, dryRun: boolean) => void;
-  onEdit: (a: PlanAction) => void;
   keyOf: (a: PlanAction) => string | undefined;
+  sagaOf: (a: PlanAction) => Saga | undefined;
+}
+
+/** The execute button's words for a step, given its saga (a revert PR is opened, then merged). */
+function executeLabel(a: PlanAction, saga: Saga | undefined, key: string | undefined): string {
+  if (a.kind === "escalate") return "Escalate";
+  if (a.kind === "ask_operator") return "Ask operator";
+  if (a.kind === "open_revert_pr") {
+    if (!saga || saga.status === "compensated") return key ? "Open PR again" : "Open PR";
+    if (saga.status === "waiting_approval") return key ? "Merge again" : "Merge";
+    return "Run again";
+  }
+  return key ? "Execute again" : "Execute";
 }
 
 function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
@@ -345,27 +434,50 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
   };
   const approveBlock = c.canApprove ? undefined : `Approval needs role ${c.approvers.join(" or ")}`;
   return [
-    { id: "level", header: "Rung", numeric: true, width: 56, cell: (a) => <Mono>{a.ladder_level}</Mono>, sortValue: (a) => a.ladder_level },
+    {
+      id: "level",
+      header: "Rung",
+      numeric: true,
+      width: 52,
+      cell: (a) => <Mono>{a.ladder_level}</Mono>,
+      sortValue: (a) => a.ladder_level,
+    },
     {
       id: "step",
       header: "Step",
+      cell: (a) => {
+        const saga = a.kind === "open_revert_pr" ? c.sagaOf(a) : undefined;
+        return (
+          <div className="flex min-w-0 max-w-[340px] flex-col items-start gap-0.5">
+            <span className="flex flex-wrap items-center gap-1.5">
+              <Mono>{a.kind}</Mono>
+              {a.id === c.plan.primary_action_id && <Badge tone="accent">Primary</Badge>}
+              {a.args?.via === "git_pr" && !saga && (
+                <Badge tone="accent" variant="outline">
+                  Git path
+                </Badge>
+              )}
+            </span>
+            <span className="truncate" title={a.target}>
+              <Mono muted>{a.target}</Mono>
+            </span>
+            {saga && <SagaStatusBadge status={saga.status} />}
+          </div>
+        );
+      },
+    },
+    {
+      id: "risk",
+      header: "Risk",
       cell: (a) => (
-        <div className="flex min-w-0 flex-col">
-          <span className="flex items-center gap-1.5">
-            <Mono>{a.kind}</Mono>
-            {a.id === c.plan.primary_action_id && <Badge tone="accent">Primary</Badge>}
+        <div className="flex flex-col items-start gap-1">
+          <SafetyBadge idempotencyClass={a.idempotency_class} reversible={a.reversible} note={a.reversibility_note} />
+          <span className="text-sm text-text-2">
+            Needs <Mono>{a.required_autonomy}</Mono>
           </span>
-          <Mono muted>{a.target}</Mono>
         </div>
       ),
     },
-    {
-      id: "safety",
-      header: "Safety",
-      cell: (a) => <SafetyBadge idempotencyClass={a.idempotency_class} reversible={a.reversible} note={a.reversibility_note} />,
-    },
-    { id: "blast", header: "Blast radius", cell: (a) => <Mono>{a.blast_radius}</Mono> },
-    { id: "autonomy", header: "Needs", cell: (a) => <AutonomyBadge level={a.required_autonomy} /> },
     {
       id: "gate",
       header: "Safety chain",
@@ -374,24 +486,44 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
         if (!v) return <span className="text-text-3">Not run</span>;
         const blocking = a.gate.find((d) => d.verdict === v && v !== "allow");
         return (
-          <Badge tone={verdictTone[v]} title={blocking ? `${blocking.guard}: ${blocking.reason}` : "Every guard allows"}>
-            {verdictLabel[v]}
-            {blocking && <span className="font-mono font-normal">{blocking.guard}</span>}
-          </Badge>
+          <div className="flex flex-col items-start gap-1">
+            <Badge tone={verdictTone[v]} title={blocking ? `${blocking.guard}: ${blocking.reason}` : "Every guard allows"}>
+              {verdictLabel[v]}
+            </Badge>
+            {blocking && <Mono muted>{blocking.guard}</Mono>}
+          </div>
         );
       },
     },
-    { id: "approval", header: "Approval", cell: (a) => <ApprovalBadge state={a.approval_state} /> },
+    {
+      id: "approval",
+      header: "Approval",
+      cell: (a) =>
+        overallVerdict(a.gate) === "refuse" && a.approval_state === "pending" ? (
+          <span className="text-text-3" title="A refused step cannot run, so no approval is asked for">
+            Not asked
+          </span>
+        ) : (
+          <ApprovalBadge state={a.approval_state} />
+        ),
+    },
     {
       id: "do",
-      header: "",
+      header: <span className="sr-only">Decide or run</span>,
       align: "right",
       cell: (a) => {
         const block = executeBlock(a);
-        const pending = a.approval_state === "pending";
+        const pending = a.approval_state === "pending" && overallVerdict(a.gate) !== "refuse";
         const key = c.keyOf(a);
+        const saga = a.kind === "open_revert_pr" ? c.sagaOf(a) : undefined;
+        const sagaBlock =
+          saga && !["waiting_approval", "compensated"].includes(saga.status)
+            ? "The revert PR is merged; the saga continues on its own"
+            : saga?.status === "waiting_approval" && a.approval_state !== "approved"
+              ? "Merging needs an approval first"
+              : undefined;
         return (
-          <div className="flex justify-end gap-1.5">
+          <div className="flex flex-nowrap justify-end gap-1.5 whitespace-nowrap">
             {pending && (
               <>
                 <Button size="sm" variant="primary" disabledReason={approveBlock} onClick={() => c.onDecide(a, "approve")}>
@@ -402,24 +534,14 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
                 </Button>
               </>
             )}
-            {a.kind !== "escalate" && a.kind !== "ask_operator" && (
-              <>
-                <Button size="sm" variant="ghost" disabledReason={c.isLatest ? roleBlock(c.role, "Editing a plan") : "This is an older plan version"} onClick={() => c.onEdit(a)}>
-                  Edit
-                </Button>
-                <Button size="sm" variant="ghost" disabledReason={block} loading={c.busy} onClick={() => c.onRun(a, true)}>
-                  Dry run
-                </Button>
-              </>
-            )}
             <Button
               size="sm"
-              variant={a.kind === "escalate" ? "danger" : "secondary"}
-              disabledReason={block}
+              variant={a.kind === "escalate" ? "danger" : pending ? "ghost" : "secondary"}
+              disabledReason={block ?? sagaBlock}
               loading={c.busy}
               onClick={() => c.onRun(a, false)}
             >
-              {a.kind === "escalate" ? "Escalate" : key ? "Execute again" : "Execute"}
+              {executeLabel(a, saga, key)}
             </Button>
           </div>
         );
@@ -428,11 +550,14 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
   ];
 }
 
-function StepDetail({ action }: { action: PlanAction }) {
+function StepDetail({ action, tools }: { action: PlanAction; tools?: ReactNode }) {
   return (
     <div className="grid gap-4 py-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
       <div className="min-w-0">
-        <div className="mb-1.5 font-medium text-text">Safety chain, in order</div>
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <span className="font-medium text-text">Safety chain, in order</span>
+          {tools && <span className="flex gap-1.5">{tools}</span>}
+        </div>
         <GuardChain gate={action.gate} />
       </div>
       <div className="flex min-w-0 flex-col gap-3">
@@ -442,6 +567,7 @@ function StepDetail({ action }: { action: PlanAction }) {
         </div>
         <KeyValue
           items={[
+            { label: "Blast radius", value: action.blast_radius, mono: true },
             { label: "Reversibility", value: action.reversibility_note },
             { label: "Undo", value: action.undo ? <Mono>{String(action.undo.kind ?? "")}</Mono> : "None" },
             { label: "Action", value: action.id, mono: true },
@@ -479,9 +605,23 @@ function OutcomeBanner({ last }: { last: LastRun }) {
   }
   if (out.outcome === "dry_run") {
     const v = out.gate?.verdict;
+    const diff = out.result?.diff;
     return (
       <Banner tone={v === "allow" ? "info" : "warning"} title={`Dry run of ${action.kind}: ${v ? verdictLabel[v] : "no verdict"}`}>
-        {out.gate?.message || doc?.message || "Nothing was written."} Nothing was written.
+        {out.gate?.message || doc?.message || ""} Nothing was written.
+        {diff && (
+          <>
+            <span className="mt-1 block text-text-2">{doc?.message}:</span>
+            <DiffBlock diff={diff} className="mt-1.5 bg-surface" />
+          </>
+        )}
+      </Banner>
+    );
+  }
+  if (out.outcome === "pr_opened") {
+    return (
+      <Banner tone="info" title="Revert PR opened and CI passed; waiting for a named human to merge">
+        {doc?.message}. {keyLine}. Nothing reaches the cluster until the merge.
       </Banner>
     );
   }
@@ -489,6 +629,13 @@ function OutcomeBanner({ last }: { last: LastRun }) {
     return (
       <Banner tone="danger" title={`${action.kind} failed; incident escalated`}>
         {doc?.message}
+      </Banner>
+    );
+  }
+  if (action.kind === "open_revert_pr") {
+    return (
+      <Banner tone="info" title="Revert PR merged and synced by the controller; verifying recovery">
+        {doc?.message}. {keyLine}. A repeat with the same key is a replay.
       </Banner>
     );
   }

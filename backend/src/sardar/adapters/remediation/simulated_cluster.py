@@ -198,6 +198,27 @@ class SimulatedCluster:
                              (self.run_id, ref, fld, before[fld], value, action.id, key, now))
         return ActionResult(action.id, "applied", b, a, f"{'undid' if undo else 'set'} {ref} {changes}", None)
 
+    def write_from_git(self, object_ref: str, values: dict[str, str | None], revision: str, controller: str) -> list[dict]:
+        """The GitOps controller applies Git's values (saga sync, or a self-heal revert). History keeps it."""
+        now = iso(datetime.now(UTC))
+        written = []
+        with self._tx() as conn:
+            for fld, value in values.items():
+                row = conn.execute("SELECT value FROM sim_cluster_state WHERE run_id = ? AND object_ref = ? AND field = ?",
+                                   (self.run_id, object_ref, fld)).fetchone()
+                before = row[0] if row else None
+                if before is not None and str(before) == str(value):
+                    continue
+                conn.execute("INSERT INTO sim_cluster_state(run_id, object_ref, field, value, updated_at) "
+                             "VALUES (?,?,?,?,?) ON CONFLICT(run_id, object_ref, field) DO UPDATE SET "
+                             "value=excluded.value, updated_at=excluded.updated_at", (self.run_id, object_ref, fld, value, now))
+                conn.execute("INSERT INTO sim_cluster_history(run_id, object_ref, field, before, after, action_id, "
+                             "idempotency_key, at) VALUES (?,?,?,?,?,?,?,?)",
+                             (self.run_id, object_ref, fld, before, value, f"controller:{controller}",
+                              f"sync-{revision[:12]}", now))
+                written.append({"field": fld, "before": before, "after": value})
+        return written
+
     def apply(self, action: Action, idempotency_key: str, dry_run: bool) -> ActionResult:
         return self._write(action, idempotency_key, dry_run, undo=False)
 

@@ -49,15 +49,26 @@ export function ActionArgs({ action }: { action: Pick<PlanAction, "kind" | "targ
       </div>
     );
   }
-  const entries = Object.entries(a);
+  // `evidence` is prose the plan already shows in its banner; nested objects get their own rows.
+  const entries = Object.entries(a).filter(([k]) => k !== "evidence");
   if (!entries.length) return <span className="text-text-3">No arguments</span>;
+  return <ArgList entries={entries} />;
+}
+
+function ArgList({ entries }: { entries: [string, unknown][] }) {
   return (
-    <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+    <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5">
       {entries.map(([k, v]) => (
         <div key={k} className="contents">
           <dt className="text-text-2">{k}</dt>
           <dd className="m-0 min-w-0 break-words">
-            <Mono>{show(v)}</Mono>
+            {v && typeof v === "object" && !Array.isArray(v) ? (
+              <div className="border-l border-border pl-2">
+                <ArgList entries={Object.entries(v as Record<string, unknown>)} />
+              </div>
+            ) : (
+              <Mono>{show(v)}</Mono>
+            )}
           </dd>
         </div>
       ))}

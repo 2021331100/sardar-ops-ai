@@ -180,6 +180,13 @@ class SqliteRemediationRepo:
                 count += 1
         return count
 
+    def applied_keys(self, since: datetime) -> list[KeyRow]:
+        """Done keys whose step was applied, oldest first (the controller-revert tick reads them)."""
+        with self._conn() as conn:
+            rows = conn.execute(f"SELECT {self._KEY_COLS} FROM idempotency_keys WHERE state = 'done' "
+                                "AND created_at >= ? ORDER BY created_at, rowid", (iso(since),)).fetchall()
+        return [k for k in map(self._key, rows) if (k.result or {}).get("outcome") == "applied"]
+
     # ------------------------------------------------------------------ autonomy policy
     def load_policy(self) -> dict:
         with self._conn() as conn:
@@ -193,3 +200,25 @@ class SqliteRemediationRepo:
             conn.execute("INSERT INTO autonomy_state(id, state_json, updated_at) VALUES (1, ?, ?) "
                          "ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json, updated_at=excluded.updated_at",
                          (json.dumps(to_jsonable(state)), iso(dt.now(UTC))))
+
+    # ------------------------------------------------------------------ sagas (R11)
+    def save_saga(self, saga: dict, at: datetime) -> None:
+        with self._tx() as conn:
+            conn.execute(
+                "INSERT INTO sagas(id, incident_id, action_id, status, updated_at, doc_json) VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at, "
+                "doc_json=excluded.doc_json",
+                (saga["id"], saga["incident_id"], saga["action_id"], saga["status"], iso(at),
+                 json.dumps(to_jsonable(saga))))
+
+    def saga_for_action(self, action_id: str) -> dict | None:
+        with self._conn() as conn:
+            r = conn.execute("SELECT doc_json FROM sagas WHERE action_id = ?", (action_id,)).fetchone()
+        return json.loads(r[0]) if r else None
+
+    def sagas_for(self, incident_id: str) -> list[dict]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT doc_json FROM sagas WHERE incident_id = ? ORDER BY rowid",
+                                (incident_id,)).fetchall()
+        return [json.loads(r[0]) for r in rows]
+

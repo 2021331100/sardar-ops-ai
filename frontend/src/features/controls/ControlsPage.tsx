@@ -209,9 +209,19 @@ export default function ControlsPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <Panel title="Budgets and limits" description="config/safety.yaml and config/agent.yaml">
+        <Panel title="Budgets and limits" description="config/safety.yaml, config/agent.yaml and config/adapters.yaml">
           <KeyValue
             items={[
+              {
+                label: "Remediation path",
+                value:
+                  c.remediation_mode === "git_pr" ? (
+                    <Badge tone="accent" variant="outline">Git first: revert PR, CI, human merge, controller sync</Badge>
+                  ) : (
+                    <Badge tone="neutral" variant="outline">Simulated cluster: field-level roll back</Badge>
+                  ),
+                hint: <Mono muted>ports.remediation: {c.remediation_mode}</Mono>,
+              },
               { label: "Steps per hour, whole platform", value: c.limits.max_actions_per_hour, mono: true },
               { label: "Approval timeout", value: c.limits.approval_timeout_minutes, mono: true, hint: "min, then escalate" },
               { label: "Hold after a human change", value: c.limits.human_change_hold_minutes, mono: true, hint: "min" },

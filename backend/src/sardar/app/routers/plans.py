@@ -72,3 +72,10 @@ def edit_plan(plan_id: str, body: PlanEdit, x_role: Role, x_actor: Actor) -> dic
     require_writable()
     return remediation().remediation.edit(plan_id, [a.model_dump() for a in body.actions], body.rationale,
                                           x_actor, x_role)
+
+
+@router.get("/incidents/{incident_id}/sagas")
+def list_sagas(incident_id: str) -> list[dict]:
+    """Git-first remediation sagas (R11): steps, PR, CI checks, compensations and the repo's recent log."""
+    return remediation().remediation.sagas(incident_id)
+
