@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sqlite3
+import threading
+import time
 from datetime import UTC, datetime
 
 import pytest
@@ -93,6 +96,42 @@ def test_stream_is_ordered_and_paged(store):
 def test_healthy(store, tmp_path):
     assert store.healthy()
     assert not SqliteStore(tmp_path / "missing" / "nope.db").healthy()
+
+
+def _hold_lock(db_path, seconds: float | None = None):
+    holder = sqlite3.connect(str(db_path), isolation_level=None, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")
+    if seconds is not None:
+        def release():
+            time.sleep(seconds)
+            holder.execute("ROLLBACK")
+            holder.close()
+        threading.Thread(target=release, daemon=True).start()
+    return holder
+
+
+def test_healthy_waits_out_a_busy_writer(store):
+    # the worker or a replay holds the write lock for a second or two under load: still writable
+    _hold_lock(store.db_path, seconds=1.5)
+    started = time.monotonic()
+    assert store.healthy()
+    assert time.monotonic() - started >= 1.0
+
+
+def test_healthy_fails_closed_on_a_held_lock_and_recovers_at_once(store, monkeypatch):
+    import sardar.adapters.store.sqlite_store as mod
+
+    monkeypatch.setattr(mod, "PROBE_WAIT_MS", 300)
+    holder = _hold_lock(store.db_path)
+    try:
+        assert not store.healthy()                 # full probe: waits, then refuses
+        started = time.monotonic()
+        assert not store.healthy()                 # recheck: no wait while the lock stays held
+        assert time.monotonic() - started < 0.2
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert store.healthy()                         # released: writable on the next call
 
 
 # ------------------------------------------------------------------ open / dedup / recurrence
