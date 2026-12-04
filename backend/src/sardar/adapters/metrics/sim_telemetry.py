@@ -113,6 +113,13 @@ def _decide(scenario: LoadedScenario, state: ClusterSnapshot, settings: SimSetti
     if not faults:
         return "unchanged", "no configuration change found before the window; nothing to restore", None
     live = {(f.object_ref, f.field): state.values.get((f.object_ref, f.field)) for f in faults}
+    # a key the cluster does not hold at all (the ref is spelled differently, say) is unknown, not
+    # fixed: its value reads as None, which never equals bad_value. A key held with the value None
+    # is a field that was removed, which is a real live value.
+    unknown = [f for f in faults if (f.object_ref, f.field) not in state.values]
+    if unknown:
+        names = ", ".join(f"{f.object_ref} {f.field}" for f in unknown)
+        return "unchanged", f"gap: the cluster has no live value for {names}; cannot confirm the cause was removed", None
     still_bad = [f for f in faults if live[(f.object_ref, f.field)] == f.bad_value]
     if still_bad:
         names = ", ".join(f"{f.object_ref} {f.field} = {f.bad_value}" for f in still_bad)

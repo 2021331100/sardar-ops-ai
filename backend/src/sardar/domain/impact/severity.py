@@ -68,7 +68,7 @@ def decide_severity(*, service: str, page: bool, firing: list[tuple[int, str, st
 
     other = {k: v for k, v in other_excluded_failures.items() if v}
     if other:
-        what = ", ".join(f"{v:,} requests removed by {k}" for k, v in other.items())
+        what = ", ".join(f"{v:,} failed requests removed by {k}" for k, v in other.items())
         return SeverityDecision(SEV_3, f"anomaly with no user-visible burn ({what}); {below}", "none", False)
 
     if low_traffic and user_visible_bad:

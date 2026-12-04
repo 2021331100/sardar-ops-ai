@@ -30,12 +30,12 @@ const tierColumns: Column<TierView>[] = [
   { id: "assumption", header: "Long-window data", cell: (t) => <span className="text-text-2">{t.assumption ?? "covered by data"}</span> },
 ];
 
-function PathCompare({ w }: { w: WindowView }) {
+function PathCompare({ w, source }: { w: WindowView; source: string }) {
   const m = w.metric_sli;
   return (
     <Panel
       title="Request path and metric path"
-      description="The same user-visible indicator counted from request records and from edge metric series."
+      description={`The same user-visible indicator counted from request records and from edge metric series. Metric series: ${source}.`}
       actions={
         w.paths_agree === null ? (
           <Badge tone="neutral">Metric path unavailable</Badge>
@@ -78,6 +78,9 @@ export function ServiceDetail({ service, runId }: { service: string; runId: stri
     <div className="flex flex-col gap-4">
       {w && (
         <>
+          {r.metrics_served_by.startsWith("fixture (failover") && (
+            <Banner tone="warning" title="Metrics port degraded: serving the replayed store">{r.metrics_served_by}</Banner>
+          )}
           {w.warnings.map((text) => (
             <Banner key={text} tone="warning" title={text} />
           ))}
@@ -98,7 +101,7 @@ export function ServiceDetail({ service, runId }: { service: string; runId: stri
           <Panel title="Exclusions" description="What each rule removed, and the indicator if only that rule were toggled." flush>
             <Table columns={exclusionColumns} rows={w.exclusions} rowKey={(x) => x.rule_id} label="Exclusion rules" />
           </Panel>
-          <PathCompare w={w} />
+          <PathCompare w={w} source={`${r.metrics_port} (served by ${r.metrics_served_by})`} />
           <Panel
             title="Multi-window burn ladder"
             description={`Long AND short window must both cross the threshold. Long-window assumption: ${w.long_window_assumption}.`}

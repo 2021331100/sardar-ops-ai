@@ -85,7 +85,9 @@ def assess_impact(evaluation: SloEvaluation, metric_samples: Iterable[Any], cont
     unhealthy = [p.pod for p in replicas.unhealthy]
 
     subset = {r: rules[r].matched_bad for r in spec.subset_rules if r in rules and rules[r].removed}
-    other = {r.rule_id: r.removed
+    # failures among the removed requests: an exclusion that removes only successes (a health
+    # check, say) is not an anomaly and must not open an incident
+    other = {r.rule_id: r.matched_bad
              for r in ind.rules
              if r.removed and r.rule_id not in spec.subset_rules and r.rule_id not in spec.retry_rules}
     firing = [(t.tier, t.long_window, t.short_window, t.threshold, t.long.burn or 0.0)

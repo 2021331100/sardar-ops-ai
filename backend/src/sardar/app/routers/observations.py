@@ -6,7 +6,7 @@ Gaps come back as ``value: null``; they are never filled with zero.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Query
@@ -15,6 +15,11 @@ from sardar.app.routers.slo import observe_store, run_or_404
 from sardar.domain.codec import to_jsonable
 
 router = APIRouter(tags=["observations"])
+
+
+def _utc(value: datetime | None) -> datetime | None:
+    """A start or end given without an offset is read as UTC (stored windows are offset-aware)."""
+    return value if value is None or value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def _in(ts_start: datetime, ts_end: datetime, start: datetime | None, end: datetime | None) -> bool:
@@ -31,6 +36,7 @@ def list_observations(
     offset: int = Query(0, ge=0),
 ) -> dict:
     run_or_404(run_id)
+    start, end = _utc(start), _utc(end)
     obs = observe_store()
     if kind == "requests":
         rows = obs.page_requests(run_id, start, end, limit, offset)
