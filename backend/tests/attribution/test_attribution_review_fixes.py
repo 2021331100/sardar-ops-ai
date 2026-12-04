@@ -247,3 +247,45 @@ def test_tempo_searches_failing_traces_first():
     tempo.search(RUN, T0, T1)
     assert "status = error" in queries[0] and queries[1] == "{ }"
     assert tempo.limit_note is None and TEMPO_LIMIT >= 100
+
+
+# ---------------------------------------------------------------- live clients, corrections paging
+
+
+def test_live_adapters_reuse_one_http_client_per_backend(monkeypatch):
+    from sardar.adapters.reasoning import wiring
+
+    monkeypatch.setattr(wiring, "load_yaml", lambda name: {"ports": {"logs": "loki", "traces": "tempo"}})
+    monkeypatch.setattr(wiring, "_HTTP_CLIENTS", {})
+    monkeypatch.delenv("LOKI_URL", raising=False)
+    monkeypatch.delenv("TEMPO_URL", raising=False)
+
+    class Repo:
+        logs = traces = None
+
+    first = wiring.live_evidence(Repo())
+    second = wiring.live_evidence(Repo())
+    # adapters are made per call, but each backend keeps one pooled client for the process
+    assert first[0].client is second[0].client and first[1].client is second[1].client
+    assert first[0].client is not first[1].client
+    assert len(wiring._HTTP_CLIENTS) == 2
+
+
+def test_corrections_paging_stops_when_the_cursor_does_not_move(monkeypatch):
+    from types import SimpleNamespace
+
+    from sardar.app.routers import learn
+    from sardar.domain.events import EventType
+
+    calls = []
+
+    class StuckStore:  # no events_since, and every page ends on a seq of None
+        def stream(self, after_seq, limit):
+            calls.append(after_seq)
+            if len(calls) > 3:
+                raise AssertionError("paging did not stop")
+            return [SimpleNamespace(type=EventType.LEARNING_APPLIED, seq=None, payload={}, entity_id="INC-1")]
+
+    monkeypatch.setattr(learn, "store", lambda: StuckStore())
+    assert len(learn._learning_events()) == 1
+    assert calls == [0]
