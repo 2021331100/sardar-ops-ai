@@ -5,9 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from sardar.app.config import load_yaml
 from sardar.domain.slo.budget import error_budget
-from sardar.domain.slo.burn import parse_duration, window_burn
-from sardar.domain.slo.config import ExclusionSpec, SloConfigError, parse_slo_config
+from sardar.domain.slo.burn import evaluate_ladder, parse_duration, window_burn
+from sardar.domain.slo.config import ExclusionSpec, LadderTier, SloConfigError, parse_slo_config
 from sardar.domain.slo.exclusions import ExclusionRule
 from sardar.domain.slo.indicator import compute_indicator
 
@@ -68,6 +69,32 @@ def test_parse_duration_rejects_garbage():
 def test_window_with_no_data_has_no_burn():
     w = window_burn((), T0, T0 + timedelta(minutes=5), "5m", 0.999, "sustained")
     assert w.burn is None
+
+
+_LADDER = (LadderTier(1, "1h", "5m", 14.4, "page"), LadderTier(2, "6h", "30m", 6, "page"),
+           LadderTier(3, "1d", "2h", 3, "page"))
+
+
+def _seven_x_over_five_minutes():
+    # 1,000 requests across 5 minutes, 7 bad: 0.7% = 7x on a 99.9% objective
+    return tuple((T0 + timedelta(seconds=i * 0.3), i < 7) for i in range(1000))
+
+
+def test_tiers_beyond_the_data_read_prior_clean_when_asked():
+    end = T0 + timedelta(minutes=5)
+    plain = evaluate_ladder(_seven_x_over_five_minutes(), T0, end, _LADDER, 0.999, "sustained")
+    capped = evaluate_ladder(_seven_x_over_five_minutes(), T0, end, _LADDER, 0.999, "sustained",
+                             prior_clean_beyond_data=True)
+    assert [t.firing for t in plain] == [False, True, True]
+    assert [t.firing for t in capped] == [False, False, False]
+    assert capped[0].long.burn == pytest.approx(7)                      # the 5m-short tier keeps the setting
+    assert capped[1].short.burn == pytest.approx(7 * 5 / 30)
+    assert "was clean" in capped[1].assumption
+
+
+def test_prior_clean_beyond_data_readings_from_config():
+    cfg = parse_slo_config(load_yaml("slo"))
+    assert cfg.prior_clean_beyond_data_readings == ("part1",)
 
 
 def test_budget_never_negative():

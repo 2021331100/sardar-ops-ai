@@ -24,7 +24,13 @@ def test_B_spike_is_the_canary_not_the_service(client):  # noqa: F811
     assert abs(canary["sli_without_rule"] - w["sli"]["sli"]) > 0.1                # the spike sits in the canary
 
 
-def test_B_part1_stays_below_the_fast_page_threshold(client):  # noqa: F811
-    run_id, _, _ = replay_and_observe(client, "B", "part1")
-    tier1 = window(client, run_id)["tiers"][0]
+def test_B_part1_stays_below_every_page_threshold(client):  # noqa: F811
+    run_id, ctx, _ = replay_and_observe(client, "B", "part1")
+    w = window(client, run_id)
+    tier1, *slower = w["tiers"]
     assert not tier1["firing"] and tier1["short_burn"] < tier1["threshold"]
+    # 7x over 5 minutes says nothing about 30m or longer: those tiers read prior_clean
+    assert slower and not any(t["firing"] for t in slower)
+    assert not w["sli"]["page"]
+    inc = client.get(f"/api/incidents/{ctx.incident.id}").json()
+    assert inc["severity"] == "SEV-2" and "canary" in inc["severity_reason"]

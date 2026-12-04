@@ -86,7 +86,8 @@ def evaluate_run(run_doc: dict[str, Any], cfg: ObserveConfig,
     obs = source or metrics_source()
     run = ObserveStore.scenario_run(run_doc)
     facts = obs.run_facts(run.id) or {}
-    return observe_window(obs, run.id, run.window_start, run.window_end, run.sim_now, cfg, facts)
+    return observe_window(obs, run.id, run.window_start, run.window_end, run.sim_now, cfg, facts,
+                          reading=run.reading)
 
 
 def _tiers_view(o: Observation) -> list[dict[str, Any]]:

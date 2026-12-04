@@ -136,7 +136,7 @@ export function Table<T>({
                   aria-sort={active ? (sort!.dir === "asc" ? "ascending" : "descending") : undefined}
                   style={c.width !== undefined ? { width: c.width } : undefined}
                   className={cx(
-                    "sticky top-0 z-[1] h-8 border-b border-border bg-surface-2 px-3 text-sm font-medium whitespace-nowrap text-text-2",
+                    "sticky top-0 z-[1] h-8 border-b border-border bg-surface-2 px-3 text-sm font-semibold uppercase tracking-[0.04em] whitespace-nowrap text-text-3",
                     alignClass[alignOf(c)],
                   )}
                 >
@@ -145,7 +145,7 @@ export function Table<T>({
                       type="button"
                       onClick={() => toggleSort(c.id)}
                       className={cx(
-                        "inline-flex items-center gap-1 hover:text-text",
+                        "inline-flex items-center gap-1 font-semibold uppercase tracking-[0.04em] hover:text-text",
                         alignOf(c) === "right" && "flex-row-reverse",
                         active && "text-text",
                       )}
@@ -186,8 +186,8 @@ export function Table<T>({
                     tabIndex={clickable ? 0 : undefined}
                     aria-selected={selectedKey !== undefined ? selectedKey === key : undefined}
                     className={cx(
-                      "h-[34px]",
-                      clickable && "cursor-pointer hover:bg-surface-2",
+                      "h-[34px] hover:bg-surface-2",
+                      clickable && "cursor-pointer",
                       selectedKey === key && "bg-accent-soft hover:bg-accent-soft",
                     )}
                   >
@@ -216,7 +216,7 @@ export function Table<T>({
                           "border-b border-border px-3 py-1.5 align-middle text-text",
                           alignClass[alignOf(c)],
                           (c.numeric || c.mono) && "tabular-nums",
-                          c.mono && "font-mono text-sm",
+                          c.mono && "font-mono text-sm whitespace-nowrap",
                         )}
                       >
                         {c.cell(row)}

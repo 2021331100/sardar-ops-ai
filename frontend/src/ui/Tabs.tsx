@@ -97,13 +97,22 @@ export function Tabs({ tabs, value, defaultValue, onChange, syncHash = false, cl
               disabled={t.disabled}
               onClick={() => select(t.id)}
               className={cx(
-                "-mb-px inline-flex h-9 shrink-0 items-center gap-1.5 border-b-2 px-3 text-base whitespace-nowrap",
-                selected ? "border-accent font-medium text-text" : "border-transparent text-text-2 hover:text-text",
+                "-mb-px inline-flex h-10 shrink-0 items-center gap-1.5 border-b-2 px-3 text-base whitespace-nowrap",
+                selected ? "border-accent font-semibold text-accent" : "border-transparent text-text-2 hover:border-border-strong hover:text-text",
                 t.disabled && "cursor-not-allowed opacity-50",
               )}
             >
               {t.label}
-              {t.count !== undefined && <span className="font-mono text-sm tabular-nums text-text-3">{t.count}</span>}
+              {t.count !== undefined && (
+                <span
+                  className={cx(
+                    "inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-sm leading-none tabular-nums",
+                    selected ? "bg-accent text-on-accent" : "bg-surface-3 text-text-2",
+                  )}
+                >
+                  {t.count}
+                </span>
+              )}
             </button>
           );
         })}

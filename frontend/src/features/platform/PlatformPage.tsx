@@ -47,7 +47,7 @@ const alertCols: Column<AlertDetail>[] = [
       </div>
     ),
   },
-  { id: "value", header: "Value", cell: (a) => (a.value === null ? "—" : a.value), numeric: true, width: 80 },
+  { id: "value", header: "Value", cell: (a) => (a.value === null ? "—" : Number.isInteger(a.value) ? a.value : a.value.toFixed(1)), numeric: true, width: 80 },
   {
     id: "last",
     header: "Last fired / cleared",
