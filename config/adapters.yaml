@@ -1,0 +1,16 @@
+# Owner: Sagor. Which adapter serves each port (statement §19 "swap live": change a value, same incident runs).
+# Read fresh on every request - no restart needed for read paths.
+
+fixtures:
+  reading: corrected        # corrected (Part II §17 errata, default) | part1
+
+ports:
+  metrics: fixture          # fixture | prometheus
+  logs: fixture             # fixture | loki
+  traces: fixture           # fixture | tempo
+  changes: fixture          # fixture | git
+  reasoning: rules          # llm | rules | fault   (fault replays fixtures/agentic/llm-faults.json)
+  remediation: simulated    # simulated | git_pr
+  notification: in_app      # in_app | log
+  store: sqlite
+  clock: frozen             # frozen (scenario sim_now) | system

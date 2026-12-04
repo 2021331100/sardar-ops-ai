@@ -28,7 +28,7 @@
 
 | Path | মালিক |
 |---|---|
-| `domain/types.py`, `ports.py`, `events.py`, `errors.py`, `lifecycle.py`, `pipeline.py`, `ids.py` | Sagor |
+| `domain/types.py`, `ports.py`, `events.py`, `errors.py`, `lifecycle.py`, `pipeline.py`, `ids.py`, `incidents.py`, `codec.py` | Sagor |
 | `domain/slo/**`, `domain/impact/**` | Milon |
 | `domain/correlate/**`, `domain/attribution/**`, `domain/agent/**`, `domain/learn/**` | Omi |
 | `domain/safety/**`, `domain/remediation/**`, `domain/verify/**` | Ebratul |
@@ -257,6 +257,11 @@ class AuditStore(Protocol):      # Sagor
     def load(self, entity_id: str) -> list["DomainEvent"]: ...
     def stream(self, after_seq: int = 0, limit: int = 500) -> list["DomainEvent"]: ...
     def healthy(self) -> bool: ...
+class IncidentViews(Protocol):   # Sagor (CQRS read side, incidents_view projection)
+    def get_incident(self, incident_id: str) -> Incident | None: ...
+    def list_incidents(self, *, severity=None, status=None, service=None) -> list[Incident]: ...
+    def incidents_by_signature(self, signature: str) -> list[Incident]: ...   # newest first
+    def history(self, entity_id: str) -> list["DomainEvent"]: ...          # entity_id OR correlation_id
 class IncidentCommand(Protocol): # Sagor (driving port; API ও worker এটা দিয়েই state বদলায়)
     def open(self, anomaly: Anomaly, actor: str) -> Incident: ...
     def get(self, incident_id: str) -> Incident: ...                  # না পেলে NotFound
@@ -303,6 +308,9 @@ class DomainEvent: id: str; seq: int | None; entity_id: str; entity_type: str   
 | `scenario_replayed` | Milon | run_id, scenario, seed, reading |
 | `alert_fired` / `alert_cleared` | Sagor | alert name, condition, value |
 | `learning_applied` | Omi | correction id, decision changed |
+| `observation_added` | Sagor (open, dedup) | একই signature খোলা incident-এ যোগ হলো: signature, service, kind, run_id, detail |
+
+**Payload ও linking নিয়ম:** domain dataclass পাঠালে `domain/codec.py`-এর `to_jsonable()` দিয়ে dict বানাও। `indicator_computed`-এ SliReport পুরো payload বা `payload["sli"]`, `recovery_verified`-এ Verification পুরো payload বা `payload["verification"]`, `plan_proposed`-এ `payload["id"]` = plan id। Plan বা action-এর event-এ `correlation_id = incident id` দেবে, তাহলে `GET /history/{incident_id}`-এ সেগুলোও আসবে। Incident event লেখো `IncidentCommand.record()` দিয়ে (`incident_detected`, `status_changed`, `incident_reopened` এভাবে লেখা যায় না)।
 
 **State পরিবর্তনের একমাত্র পথ:** `IncidentCommand.transition()`। কেউ সরাসরি `incidents` টেবিলে লিখবে না।
 
