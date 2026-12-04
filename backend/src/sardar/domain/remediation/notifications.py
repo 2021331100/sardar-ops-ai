@@ -67,7 +67,9 @@ RULES: dict[str, tuple[str, Callable[[DomainEvent], str], Callable[[DomainEvent]
                            lambda e: "nobody decided in time; the incident is escalated, never auto-approved", "plan"),
     E.ACTION_REFUSED: (WARNING, lambda e: f"Refused: {_kind_target(e)}",
                        lambda e: f"{_p(e, 'guard')}: {_p(e, 'message') or _p(e, 'error')}", "plan"),
-    E.ACTION_FAILED: (WARNING, lambda e: f"Step failed: {_kind_target(e)}", lambda e: str(_p(e, "message")), "plan"),
+    E.ACTION_FAILED: (WARNING, lambda e: (f"{_p(e, 'controller', 'Controller')} reverted {_kind_target(e)}"
+                                          if _p(e, "reason") == "controller_revert" else f"Step failed: {_kind_target(e)}"),
+                      lambda e: str(_p(e, "message")), "plan"),
     E.SAGA_COMPENSATED: (WARNING, lambda e: "Revert PR stopped and compensated",
                          lambda e: str(_p(e, "reason")), "plan"),
     E.INCIDENT_ESCALATED: (ACTION, lambda e: "Escalated to a human",

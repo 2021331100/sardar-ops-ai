@@ -68,4 +68,8 @@ There are two more constraints:
 - **Cost: the Git repository and the controllers are simulated.** The repo is a real local repo per run, built from the fixture's commits with their authors and messages. The controllers are a state machine, not real Argo CD or Flux.
   - What would change with real ones: the `GitPort` adapter would call the forge's API for PRs and checks, and the `SyncPort` adapter would read the controller's Application or Kustomization status.
   - The domain saga, the guards and the ladder would not change.
-- **Not done:** a periodic drift tick that replays the controller's revert of an out-of-band write as its own event (`controller_reverted`) for platform alert #3. It needs an event type in CONTRACTS.md §5 (Sagor).
+- **The one out-of-band write that is allowed is also the one the controller undoes.**
+  - While a deny sync window pauses the controller, the safety chain lets a human approve a direct `roll_back`. That fix holds only until the window closes.
+  - A worker tick (`domain/remediation/drift.py`, `check_controller_reverts`) follows the run's clock from the write onward.
+  - Once the controller may sync again, the tick writes Git's value back as the controller's own change. It records `action_failed` with reason `controller_revert` once per action and escalates the open incident: Git still holds the bad value, and the follow-up is the revert PR.
+  - Platform alert #3 (Sagor's `domain/alerts.py`) fires on that reason, so no new event type was needed.

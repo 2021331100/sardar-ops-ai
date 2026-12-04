@@ -6,8 +6,9 @@ Sagor's worker imports this module (deps.JOB_MODULES) and picks up:
   verify          {incident_id, plan_id}
                   runs only while the incident is VERIFYING and not yet recovered, so a redelivered job
                   (or the Verify stage having already run) is a no-op, not a dead letter
-  PERIODIC        approval timeouts -> escalate (never auto-approve); notifications relay (event history ->
-                  in-app inbox + structured log, Observer)
+  PERIODIC        approval timeouts -> escalate (never auto-approve); controller reverts of a direct fix
+                  once a deny sync window closes (action_failed, reason controller_revert: alert #3);
+                  notifications relay (event history -> in-app inbox + structured log, Observer)
 
 `wire(services)` builds RemediationService + VerifyService once per database from Sagor's Services
 bundle (store, command, clock, run_catalog). The API routers use the same function, and importing
@@ -70,6 +71,12 @@ def approval_timeouts(services: Any) -> None:
     wire(services).remediation.check_timeouts()
 
 
+def controller_reverts(services: Any) -> None:
+    """A direct fix held only by a deny sync window is put back by the controller once it may sync again."""
+    with saga_span("job.controller_reverts"):
+        wire(services).remediation.check_controller_reverts()
+
+
 def notification_mode() -> str:
     """adapters.yaml ports.notification: in_app (inbox + log line) | log (log line only)."""
     from sardar.app.config import load_yaml
@@ -97,6 +104,6 @@ def notify_tick(services: Any) -> None:
 _relays: dict[tuple[str, str], NotificationRelay] = {}
 
 JOB_HANDLERS = {"execute_action": execute_action, "verify": verify}
-PERIODIC = [approval_timeouts, notify_tick]
+PERIODIC = [approval_timeouts, controller_reverts, notify_tick]
 
 remediation_stage.register_wiring(wire)

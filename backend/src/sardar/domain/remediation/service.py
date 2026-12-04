@@ -29,6 +29,7 @@ from sardar.domain.errors import (
 )
 from sardar.domain.events import DomainEvent
 from sardar.domain.events import EventType as E
+from sardar.domain.remediation.drift import CONTROLLER_REVERT, DIRECT_KINDS, fields_of, revert_due
 from sardar.domain.remediation.ladder import LadderBuilder
 from sardar.domain.remediation.model import ALLOW, HUMAN_HANDOFF_KINDS, REFUSE, Action, Autonomy, Plan
 from sardar.domain.remediation.policy import AutonomyPolicy, PolicyError
@@ -432,6 +433,54 @@ class RemediationService:
                 self.command.record(row.incident_id, E.APPROVAL_TIMED_OUT, "auto-agent", AGENT_ROLE, payload)
             timed_out.append(row.action_id)
         return timed_out
+
+    def check_controller_reverts(self, now: datetime | None = None, lookback: timedelta = timedelta(days=1)) -> list[str]:
+        """Worker tick: a direct fix on a controller-owned object (allowed only while a deny window held the
+        controller) is put back to Git's value once the controller may sync again. The write is replayed as
+        the controller's, and `action_failed` with reason `controller_revert` is recorded once per action
+        (platform alert #3). An open incident is escalated: Git still holds the bad value."""
+        now = now or self.clock.now()
+        reverted = []
+        for key in self.repo.applied_keys(now - lookback):
+            doc = key.result or {}
+            if doc.get("kind") not in DIRECT_KINDS or not doc.get("plan_id"):
+                continue
+            stored = self.repo.get_plan(doc["plan_id"])
+            action = next((a for a in stored.plan.actions if a.id == key.action_id), None) if stored else None
+            if action is None or self._revert_recorded(key.incident_id, action.id):
+                continue
+            snap = stored.snapshot
+            ctx = SafetyContext(sim_now=snap.run.sim_now, changes=snap.changes,
+                                controllers=snap.controllers if snap.controllers else self.config.controllers,
+                                sync_windows=snap.sync_windows)
+            due = revert_due(ctx, action, key.created_at, now)
+            if due is None:
+                continue
+            cluster = self.clusters.for_run(snap)
+            ref, fields = action.args["object_ref"], fields_of(action)
+            if any(str(cluster.current(ref, f["field"])) != str(f["to_value"]) for f in fields):
+                continue   # someone changed it since: nothing of ours for the controller to revert
+            written = cluster.write_from_git(ref, {f["field"]: f["from_value"] for f in fields},
+                                             "self-heal", due["controller"])
+            changed = ", ".join(f"{w['field']} {w['before']} -> {w['after']}" for w in written)
+            message = (f"{due['how']}: {ref} {changed}. The out-of-band {action.kind} held only while the "
+                       f"controller was paused; fix it in Git (revert PR)")
+            payload = {"action_id": action.id, "plan_id": stored.plan.id, "kind": action.kind, "target": action.target,
+                       "reason": CONTROLLER_REVERT, "controller": due["controller"], "app": due["app"],
+                       "path": due["path"], "mode": due["mode"], "run_clock": due["run_clock"], "reverted": written,
+                       "message": message, "alternatives": ["open_revert_pr", "escalate"]}
+            incident = self.command.get(key.incident_id)
+            if incident.status in ESCALATABLE_FROM:
+                self._escalate(incident.id, f"{due['controller']} reverted {action.kind} on {ref}: Git still holds "
+                               f"the bad value", "auto-agent", AGENT_ROLE, stored=stored, first=(E.ACTION_FAILED, payload))
+            else:
+                self.command.record(incident.id, E.ACTION_FAILED, "auto-agent", AGENT_ROLE, payload)
+            reverted.append(action.id)
+        return reverted
+
+    def _revert_recorded(self, incident_id: str, action_id: str) -> bool:
+        return any(e.type == E.ACTION_FAILED and (e.payload or {}).get("reason") == CONTROLLER_REVERT
+                   and (e.payload or {}).get("action_id") == action_id for e in self.store.history(incident_id))
 
     # ------------------------------------------------------------------ execute (R5)
 
