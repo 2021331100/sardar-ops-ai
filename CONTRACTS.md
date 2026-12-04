@@ -16,6 +16,7 @@
 | DB | SQLite, WAL mode, ফাইল `data/sardar.db`; দুটো API instance ও worker একই ফাইল ব্যবহার করে |
 | Frontend | React 18 + Vite + TypeScript, react-router, @tanstack/react-query (polling ২ সেকেন্ড), Tailwind (শুধু `ui/tokens` থেকে আসা theme), recharts, lucide-react |
 | Port | API `8001`, `8002` · nginx `8080` · frontend dev `5173` (proxy → 8080) |
+| Deploy (VPS) | https://mucse.acllubricants.com (`82.112.237.249:8220`) · systemd `sardar-api@8001/8002`, `sardar-worker` · মালিক Milon · বিস্তারিত `docs/DEPLOY.md` |
 | সময় | DB-তে সব UTC ISO-8601; UI-তে BST (`+06:00`) |
 | ID format | `INC-0001`, `PLAN-0001`, `ACT-0001`, `EVT-000001`, `RUN-0001`, `JOB-000001` (outbox job) — প্রতিটার counter store থেকে আসে (Sagor) |
 | Fixture reading | `config/adapters.yaml` → `fixtures.reading: corrected | part1` (default `corrected`) |
@@ -54,6 +55,7 @@
 | `docs/adr/000N-*.md` | ADR লেখক (§১০) |
 | `docs/EVIDENCE.md` | Milon (সবাই নিজের অংশের লাইন পাঠাবে) |
 | `sim/infra-mesh/**` | Ebratul |
+| `deploy/vps/**`, `docs/DEPLOY.md`, VPS server (`82.112.237.249`) | Milon |
 
 **Placeholder নিয়ম:** H0–H1-এ Sagor সব router ফাইল, সব feature export ফাইল আর stage class খালি placeholder হিসেবে বানিয়ে main-এ দেবে, যাতে build কখনো ভাঙে না। এরপর ownership মালিকের কাছে যায়, Sagor আর ওই ফাইল ধরবে না।
 
