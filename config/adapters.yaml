@@ -9,7 +9,7 @@ ports:
   logs: fixture             # fixture | loki
   traces: fixture           # fixture | tempo
   changes: fixture          # fixture | git
-  reasoning: rules          # llm | rules | fault   (fault replays fixtures/agentic/llm-faults.json)
+  reasoning: llm            # llm | rules | fault   (llm falls back to rules, marked AI_UNAVAILABLE, without ANTHROPIC_API_KEY; fault replays fixtures/agentic/llm-faults.json)
   remediation: simulated    # simulated | git_pr
   notification: in_app      # in_app | log
   store: sqlite
