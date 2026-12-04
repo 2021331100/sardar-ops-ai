@@ -11,8 +11,8 @@ function inc(over: Partial<IncidentDoc> = {}): IncidentDoc {
   };
 }
 
-const ev = (type: string): HistoryEvent => ({
-  id: type, seq: 1, entity_id: "INC-X", entity_type: "incident", type, actor: "a", role: "sre", ts: "", payload: {},
+const ev = (type: string, payload: Record<string, unknown> = {}): HistoryEvent => ({
+  id: type, seq: 1, entity_id: "INC-X", entity_type: "incident", type, actor: "a", role: "sre", ts: "", payload,
   correlation_id: null, category: "processing",
 });
 
@@ -56,6 +56,60 @@ describe("incident workflow", () => {
     const v = workflowOf(inc({ status: "RESOLVED" }), [], 0, []);
     expect(v.current).toBeNull();
     expect(v.steps.every((s) => s.state === "done")).toBe(true);
+  });
+
+  it("moves on to running the step once every approval asked for is granted", () => {
+    const events = [ev("approval_requested", { action_id: "A2" }), ev("approval_granted", { action_id: "A2" })];
+    const v = workflowOf(inc({ status: "AWAITING_APPROVAL", plan_ids: ["P1"] }), [], 0, events);
+    expect(v.current).toBe("execute");
+    expect(states(v)).toMatchObject({ approve: "done", execute: "waiting" });
+    expect(v.steps.find((s) => s.id === "approve")?.detail).toBe("Approved");
+    expect(v.steps.find((s) => s.id === "execute")?.detail).toBe("Approved, ready to run");
+    expect(v.next.title).toBe("Run the approved step");
+    expect(v.next.cta?.tab).toBe("plan");
+  });
+
+  it("keeps waiting while one step is approved and another is still asked for", () => {
+    const events = [
+      ev("approval_requested", { action_id: "A1" }),
+      ev("approval_requested", { action_id: "A2" }),
+      ev("approval_granted", { action_id: "A2" }),
+    ];
+    const v = workflowOf(inc({ status: "AWAITING_APPROVAL", plan_ids: ["P1"] }), [], 0, events);
+    expect(v.current).toBe("approve");
+    expect(v.next.title).toMatch(/needs your approval/);
+  });
+
+  it("shows a plan refused by the safety chain as stopped at the plan, naming the guard", () => {
+    const v = workflowOf(inc({ status: "ESCALATED", attribution: { verdict: "attributed" }, plan_ids: ["P1"] }), [], 0, [
+      ev("plan_proposed"),
+      ev("incident_escalated", { reason: "roll_back refused by action_budget", guard: { guard: "action_budget" } }),
+    ]);
+    expect(v.current).toBe("plan");
+    expect(states(v)).toMatchObject({ plan: "blocked", approve: "upcoming", execute: "upcoming" });
+    expect(v.steps.find((s) => s.id === "plan")?.detail).toBe("Refused by action_budget");
+    expect(v.steps.find((s) => s.id === "approve")?.detail).toBeUndefined();
+  });
+
+  it("puts a step that ran and then escalated at verify", () => {
+    const v = workflowOf(inc({ status: "ESCALATED", attribution: { verdict: "attributed" }, plan_ids: ["P1"] }), [], 0, [
+      ev("action_executed", { action_id: "A2" }),
+      ev("incident_escalated", { reason: "same plan failed verification twice" }),
+    ]);
+    expect(v.current).toBe("verify");
+  });
+
+  it("forgets an earlier, escalated attempt once the incident is resumed", () => {
+    const events = [
+      ev("approval_requested", { action_id: "A1" }),
+      ev("approval_rejected", { action_id: "A1" }),
+      ev("incident_escalated", { reason: "rejected" }),
+      ev("status_changed", { resumed_from: "ESCALATED" }),
+      ev("approval_requested", { action_id: "A2" }),
+      ev("approval_granted", { action_id: "A2" }),
+    ];
+    const v = workflowOf(inc({ status: "AWAITING_APPROVAL", plan_ids: ["P1", "P2"] }), [], 0, events);
+    expect(v.current).toBe("execute");
   });
 
   it("shows where an escalated incident stopped", () => {

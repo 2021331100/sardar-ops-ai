@@ -67,13 +67,44 @@ function prLine(saga: Saga | undefined): string | undefined {
   return saga.checks.every((c) => c.ok) ? "PR open, CI passed" : "PR open, CI failed";
 }
 
-/** Where an escalated incident stopped: the first step its data does not show as finished. */
+const APPROVAL_EVENTS = new Set(["approval_requested", "approval_granted", "approval_rejected", "approval_timed_out"]);
+
+/** Events since the incident was last resumed: an earlier, escalated attempt says nothing about this one. */
+function sinceResume(events: HistoryEvent[]): HistoryEvent[] {
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i].payload?.resumed_from !== undefined) return events.slice(i + 1);
+  }
+  return events;
+}
+
+/** Each step's newest approval event, keyed by action_id: a step still waits while its newest one is a request. */
+function approvals(events: HistoryEvent[]): { open: number; granted: number } {
+  const last = new Map<string, string>();
+  for (const e of events) {
+    const id = e.payload?.action_id;
+    if (APPROVAL_EVENTS.has(e.type) && typeof id === "string") last.set(id, e.type);
+  }
+  const types = [...last.values()];
+  return { open: types.filter((t) => t === "approval_requested").length, granted: types.filter((t) => t === "approval_granted").length };
+}
+
+/** Where an escalated incident stopped, from what this attempt actually reached. */
 function stoppedAt(inc: IncidentDoc, saga: Saga | undefined, events: HistoryEvent[]): StepId {
   if (!inc.attribution || inc.attribution.verdict !== "attributed") return "cause";
   if (!inc.plan_ids.length) return "plan";
   if (events.some((e) => e.type === "approval_rejected" || e.type === "approval_timed_out")) return "approve";
-  if (!saga || saga.status !== "done") return "execute";
-  return "verify";
+  if (saga?.status === "done" || events.some((e) => e.type === "action_executed")) return "verify";
+  if (saga || events.some((e) => e.type === "action_failed" || e.type === "action_refused")) return "execute";
+  if (events.some((e) => e.type === "approval_requested")) return "approve";
+  // Nothing ran and nobody was asked: the safety chain refused the plan's step when the plan was made.
+  return "plan";
+}
+
+/** The guard that refused, from the newest escalation, e.g. "action_budget". */
+function escalationGuard(events: HistoryEvent[]): string | undefined {
+  const e = [...events].reverse().find((x) => x.type === "incident_escalated");
+  const g = (e?.payload?.guard as { guard?: unknown } | undefined)?.guard;
+  return typeof g === "string" ? g : undefined;
 }
 
 export function workflowOf(
@@ -83,7 +114,9 @@ export function workflowOf(
   events: HistoryEvent[],
 ): WorkflowView {
   const saga = latestSaga(sagas);
-  const askedApproval = events.some((e) => e.type === "approval_requested");
+  const attempt = sinceResume(events);
+  const askedApproval = attempt.some((e) => e.type === "approval_requested");
+  const decided = approvals(attempt);
   const resolved = inc.status === "RESOLVED";
   const escalated = inc.status === "ESCALATED";
 
@@ -93,12 +126,18 @@ export function workflowOf(
     current = null;
     state = "done";
   } else if (escalated) {
-    current = stoppedAt(inc, saga, events);
+    current = stoppedAt(inc, saga, attempt);
     state = "blocked";
   } else {
     const at = AT[inc.status] ?? { step: "cause" as StepId, state: "active" as StepState };
     current = at.step;
     state = at.state;
+    // Every approval asked for is granted: the step is the person's to run now (AWAITING_APPROVAL
+    // stays until it runs). The history decides, so a slow approvals list cannot move it on early.
+    if (current === "approve" && pendingApprovals === 0 && decided.open === 0 && decided.granted > 0) {
+      current = "execute";
+      state = "waiting";
+    }
     // A revert PR held for a named human to merge is a person's step, not the system's.
     if (current === "execute" && saga?.status === "waiting_approval") state = "waiting";
   }
@@ -114,7 +153,12 @@ export function workflowOf(
         : inc.status === "NEEDS_REVIEW"
           ? "Confirm or correct it"
           : undefined,
-    plan: inc.plan_ids.length ? `${inc.plan_ids.length} plan version${inc.plan_ids.length > 1 ? "s" : ""}` : undefined,
+    plan:
+      escalated && current === "plan" && escalationGuard(attempt)
+        ? `Refused by ${escalationGuard(attempt)}`
+        : inc.plan_ids.length
+          ? `${inc.plan_ids.length} plan version${inc.plan_ids.length > 1 ? "s" : ""}`
+          : undefined,
     approve: pendingApprovals
       ? `${pendingApprovals} step${pendingApprovals > 1 ? "s" : ""} waiting`
       : ci > ORDER.indexOf("approve")
@@ -122,7 +166,7 @@ export function workflowOf(
           ? "Approved"
           : "Not needed"
         : undefined,
-    execute: prLine(saga),
+    execute: prLine(saga) ?? (current === "execute" && state === "waiting" ? "Approved, ready to run" : undefined),
     verify: inc.verification ? (inc.verification.recovered ? "Recovered" : "Not recovered yet") : undefined,
     close: resolved ? "Resolved" : escalated ? "Escalated to a person" : undefined,
   };
@@ -202,6 +246,14 @@ function nextAction(
           title: "Revert PR ready to merge",
           body: "The PR is open and CI has run. Nothing reaches the cluster until a named person merges it.",
           cta: { label: "Review the PR", tab: "plan" },
+        };
+      }
+      if (state === "waiting") {
+        return {
+          tone: "sev2",
+          title: "Run the approved step",
+          body: "The step is approved. Open the plan and execute it; the safety chain checks it once more right before it runs.",
+          cta: { label: "Execute the step", tab: "plan" },
         };
       }
       return {
