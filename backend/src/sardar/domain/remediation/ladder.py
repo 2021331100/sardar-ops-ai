@@ -82,13 +82,14 @@ class LadderBuilder:
 
     def build(self, attribution: Any, impact: Any, *, plan_id: str, incident_id: str, created_at: datetime,
               created_by: str = "rules", previous_attempts: list[dict] | tuple = (),
-              next_action_id: Callable[[], str] | None = None) -> LadderPlan:
+              next_action_id: Callable[[], str] | None = None, service: str | None = None,
+              companion_fields: list[dict] | tuple = ()) -> LadderPlan:
         counter = iter(range(1, 100))
         new_id = next_action_id or (lambda: f"{plan_id}-A{next(counter)}")
         verdict = _get(attribution, "verdict")
         cause = _get(attribution, "cause")
         mode = _get(attribution, "failure_mode")
-        service = _get(impact, "service") or _service_of(cause)
+        service = service or _get(impact, "service") or _service_of(cause)
         basis = {"verdict": verdict, "failure_mode": mode, "intent": _get(attribution, "intent"),
                  "cause": _get(cause, "object_ref"), "service": service, "scope": _get(impact, "scope")}
         result = LadderPlan(Plan(plan_id, incident_id, [], created_by, None, created_at), basis=basis)
@@ -105,6 +106,7 @@ class LadderBuilder:
                 result.skipped.append(SkippedRung(level, kind, why))
             return result
 
+        self._companions = [c for c in companion_fields if c.get("field") != _get(cause, "field")]
         rungs = self.config.rungs_by_failure_mode.get(str(mode), self.config.default_rungs)
         for kind, level in RUNG_LEVEL.items():
             if kind not in rungs:
@@ -177,9 +179,13 @@ class LadderBuilder:
             return "the attributed cause is not a config field"
         if previous is None:
             return f"no previous value recorded for {fld}; nothing to roll back to"
-        unsafe = self._unsafe(fld, previous)
-        if unsafe:
-            return unsafe
+        fields = [{"field": fld, "from_value": current, "to_value": previous}]
+        fields += [{"field": c["field"], "from_value": c.get("current"), "to_value": c.get("previous")}
+                   for c in getattr(self, "_companions", []) if c.get("previous") is not None]
+        for f in fields:
+            unsafe = self._unsafe(f["field"], f["to_value"])
+            if unsafe:
+                return unsafe
         for attempt in attempts:
             if _get(attempt, "action") == "roll_back" and _get(attempt, "target") == ref \
                     and str(_get(attempt, "applied_value")) == str(previous):
@@ -187,13 +193,16 @@ class LadderBuilder:
                 return (f"rolling {fld} back to {previous} was already tried at {_get(attempt, 'at')}"
                         f"{': ' + note if note else ''}; the same step is not repeated")
         args = {"object_ref": ref, "field": fld, "from_value": current, "to_value": previous,
-                "change_event_id": _get(cause, "change_event_id"), "via": "apply"}
+                "change_event_id": _get(cause, "change_event_id"), "via": "apply", "fields": fields}
+        names = ", ".join(f"{f['field']} {f['from_value']} -> {f['to_value']}" for f in fields)
         return self._action(
             new_id(), plan_id, "roll_back", LadderLevel.ROLL_BACK, ref, args,
             idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="single_service",
-            note=(f"field-level: sets {fld} back to {previous}; undo sets {current} again; "
-                  f"other fields changed by the same commit stay as they are"),
-            undo={"kind": "roll_back", "object_ref": ref, "field": fld, "to_value": current},
+            note=(f"field-level revert of the causing commit only ({names}); undo restores those values; "
+                  f"changes from other commits stay as they are"),
+            undo={"kind": "roll_back", "object_ref": ref, "field": fld, "to_value": current,
+                  "fields": [{"field": f["field"], "from_value": f["to_value"], "to_value": f["from_value"]}
+                             for f in fields]},
         )
 
     def _quarantine(self, new_id, plan_id, cause, impact, service, attempts) -> Action | str:
@@ -231,11 +240,14 @@ class LadderBuilder:
 
 
 def _worst_route(impact: Any) -> str | None:
+    """Milon's RouteCount (route, total, bad), or the contract Impact's plain route strings (first wins)."""
     routes = list(_get(impact, "affected_routes") or ())
     if not routes:
         return None
+    if all(isinstance(r, str) for r in routes):
+        return routes[0]
     worst = max(routes, key=lambda r: (_get(r, "bad", 0) or 0, _get(r, "total", 0) or 0))
-    return _get(worst, "route")
+    return worst if isinstance(worst, str) else _get(worst, "route")
 
 
 def _service_of(cause: Any) -> str | None:

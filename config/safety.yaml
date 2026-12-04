@@ -101,4 +101,8 @@ ladder:
 
 verification:
   hold_windows: 2               # consecutive windows inside target before recovery_verified
+  # Symptom resolved = the pooled user-visible error rate over the hold windows burns the budget at most
+  # this fast (1.0 = exactly the objective). 2.0 tolerates sampling noise around a healthy baseline
+  # (0.07% vs a 0.1% objective) and still fails any real fault (flapping ~14%, storm, down).
+  symptom_max_burn: 2.0
   max_identical_plans: 2        # same plan failing again -> ESCALATED with evidence bundle

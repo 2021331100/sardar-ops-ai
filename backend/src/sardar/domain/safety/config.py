@@ -43,6 +43,7 @@ class SafetyConfig:
     unsafe_values: dict[str, tuple[str, ...]] = field(default_factory=dict)
     hold_windows: int = 2
     max_identical_plans: int = 2
+    symptom_max_burn: float = 2.0
 
     def blast_rank(self, radius: str) -> int:
         """Unknown radii rank above everything, so they always need a human."""
@@ -122,4 +123,5 @@ def parse_safety_config(raw: dict[str, Any] | None) -> SafetyConfig:
                        for k, v in (ladder.get("unsafe_values") or {}).items()},
         hold_windows=_int(verification.get("hold_windows"), "verification.hold_windows", 2),
         max_identical_plans=_int(verification.get("max_identical_plans"), "verification.max_identical_plans", 2),
+        symptom_max_burn=float(verification.get("symptom_max_burn", 2.0)),
     )

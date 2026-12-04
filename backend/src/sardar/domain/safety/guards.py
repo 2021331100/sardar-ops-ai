@@ -71,6 +71,11 @@ def _change_ref(c: Any) -> dict:
     }
 
 
+def _action_fields(action: Action) -> set[str]:
+    fields = {f.get("field") for f in action.args.get("fields") or []}
+    return {f for f in fields | {action.args.get("field")} if f}
+
+
 def _skip(name: str, action: Action, ctx: SafetyContext) -> GateDecision | None:
     """Hand-offs to humans and non-object targets have nothing for object guards to check."""
     if action.kind in HUMAN_HANDOFF_KINDS:
@@ -141,7 +146,7 @@ class EmergencyGuard:
                 continue
             found.append({
                 **_change_ref(change), "author": getattr(change, "author", None), "message": message,
-                "change_record": record, "touched_by_action": fld == action.args.get("field"),
+                "change_record": record, "touched_by_action": fld in _action_fields(action),
             })
         if not found:
             return decision(self.name, ALLOW, f"no live emergency change on {action.target}",

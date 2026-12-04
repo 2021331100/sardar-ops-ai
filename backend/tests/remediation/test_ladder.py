@@ -57,8 +57,24 @@ def test_roll_back_is_field_level_with_undo(config):
     assert rb.ladder_level == LadderLevel.ROLL_BACK
     assert rb.target == "DestinationRule/ledger-service"
     assert rb.args["field"] == FIELD and rb.args["to_value"] == "200" and rb.args["from_value"] == "20"
-    assert rb.undo == {"kind": "roll_back", "object_ref": rb.target, "field": FIELD, "to_value": "20"}
+    assert rb.undo["kind"] == "roll_back" and rb.undo["to_value"] == "20"
+    assert rb.undo["fields"] == [{"field": FIELD, "from_value": "200", "to_value": "20"}]
     assert rb.required_autonomy == config.per_action["roll_back"]
+
+
+def test_roll_back_covers_every_field_of_the_causing_commit_only(config):
+    pending = "trafficPolicy.connectionPool.http.http1MaxPendingRequests"
+    companions = [{"field": pending, "previous": "1024", "current": "10"}]
+    rb = next(a for a in plan(config, attribution(), companion_fields=companions).plan.actions
+              if a.kind == "roll_back")
+    assert [f["field"] for f in rb.args["fields"]] == [FIELD, pending]
+    assert rb.args["fields"][1] == {"field": pending, "from_value": "10", "to_value": "1024"}
+
+
+def test_a_broken_companion_value_blocks_the_roll_back(config):
+    companions = [{"field": "trafficPolicy.connectionPool.http.http1MaxPendingRequests", "previous": "0", "current": "10"}]
+    result = plan(config, attribution(), companion_fields=companions)
+    assert "roll_back" not in [a.kind for a in result.plan.actions]
 
 
 def test_circuit_break_targets_the_worst_route_and_uses_the_single_route_level(config):
