@@ -1,7 +1,6 @@
-# PLACEHOLDER created by Sagor at H0 from pset_final/starter/config/slo.example.yaml. Owner: Milon.
-# CHA-BAGAN OPS AI configuration template (R1: these values must live in configuration, not code).
-# Copy to slo.yaml and adjust. Judges will change the objective and expect a recompute
-# from stored data without a code change or re-ingest.
+# SARDAR OPS AI - SLO configuration (owner: Milon). R1: these values live here, not in code.
+# Changing an objective, window or exclusion recomputes every open incident from stored
+# observations (PUT /api/slo/config), with no re-ingest.
 
 services:
   payments-api:
@@ -9,9 +8,9 @@ services:
     measured_at: gateway-edge
     objective: 0.999          # 99.9%
     window_days: 30
-    budgeting_method: occurrences   # Part II (R8): occurrences | timeslices
+    budgeting_method: occurrences   # occurrences | timeslices (R8)
 
-exclusions:                   # R1: show what each rule removed, and the indicator without it
+exclusions:                   # each rule reports what it removed and the indicator without it
   - id: canary-route
     enabled: true
     match: { is_canary: true }
@@ -22,12 +21,80 @@ exclusions:                   # R1: show what each rule removed, and the indicat
     enabled: true
     match: { attempt_number_gt: 1 }
 
-burn_rate_ladder:             # Section 5, R1 (fixed tiers). Long and short windows must both burn.
+metric_path:                  # second, independent route to the same indicator (Appendix A.3)
+  requests: http_requests_total
+  errors: http_requests_errors_total
+  service_label: service
+  scope: { source: gateway-edge }
+  exclusions:                 # rule id -> labels that mark the excluded traffic in the series
+    canary-route: { rollout: canary }
+    mesh-local-rate-limit: { status: "429" }
+    retried-attempt: null     # edge counters count user requests, not retry attempts
+
+impact:                       # R3 blast radius and severity inputs
+  subset_rules: [canary-route]          # failures removed by these rules are a subset degradation (SEV-2)
+  retry_rules: [retried-attempt]        # these rules remove internal retry attempts (amplification)
+  retry_counters: { total: envoy_cluster_upstream_rq_total, retry: envoy_cluster_upstream_rq_retry }
+  pods: { ready: kube_pod_status_ready, restarts: kube_pod_container_status_restarts_total }
+
+long_window:                  # R8: 72 h of 1-minute counters (Part II fixtures, Prometheus)
+  slis:
+    - id: availability
+      description: user-visible availability of payments-api at the destination reporter
+      kind: ratio
+      metric: istio_requests_total
+      match: { reporter: destination, destination_service: payments-api }
+      without: [pod, route]               # those series are breakdowns of the aggregate
+      bad: { response_code_re: "5.." }
+      objective: 0.999
+      budgeting_method: occurrences
+      min_requests: 100
+    - id: latency-300ms
+      description: share of payments-api requests served within 300 ms
+      kind: latency
+      metric: istio_request_duration_milliseconds_bucket
+      match: { reporter: destination, destination_service: payments-api }
+      threshold_le: "300"
+      objective: 0.99
+      budgeting_method: timeslices        # a minute is good when >= 90% of its requests are fast
+      timeslice_good_ratio: 0.90
+      min_requests: 100
+    - id: merchant
+      description: per-merchant payment success
+      kind: ratio
+      metric: payments_requests_total
+      group_by: merchant
+      bad: { outcome: error }
+      objective: 0.999
+      budgeting_method: occurrences
+      min_requests: 10
+    - id: route
+      description: per-route availability (low-traffic routes are guarded)
+      kind: ratio
+      metric: istio_requests_total
+      match: { reporter: destination, destination_service: payments-api, route_re: ".+" }
+      without: [pod]
+      group_by: route
+      bad: { response_code_re: "5.." }
+      objective: 0.999
+      budgeting_method: occurrences
+      min_requests: 100
+
+simulation:                   # post-remediation telemetry (adapters/metrics/sim_telemetry.py)
+  baseline_error_rate: 0.0007     # healthy steady state: statement 18 / 25,758 = 0.07%
+  storm_min_error_rate: 0.05      # with a retry policy, at or above this rate the overload outlives the cause
+  down_error_rate: 1.0            # a value already tried and recorded as broken: fully down
+
+burn_rate_ladder:             # long AND short window must both burn
   - { tier: 1, long: 1h,  short: 5m,  factor: 14.4, action: page }
   - { tier: 2, long: 6h,  short: 30m, factor: 6,    action: page }
-  - { tier: 3, long: 1d,  short: 2h,  factor: 3,    action: page }   # Part I treats all four as paging
+  - { tier: 3, long: 1d,  short: 2h,  factor: 3,    action: page }
   - { tier: 4, long: 3d,  short: 6h,  factor: 1,    action: page }
 
-timezone:
-  store: UTC
-  display: "+06:00"           # Bangladesh Standard Time
+# Errata #5: a 5-minute fixture has no long window. Which assumption fills the rest:
+#   sustained   - the observed rate held for the whole window (A: 1h burn 142x)
+#   prior_clean - the time before the fixture was clean (A: 1h burn 11.8x, below 14.4x)
+# Both readings are shown in the UI; this one decides paging.
+long_window_assumption: sustained
+
+min_requests: 100             # below this many user-visible requests: "insufficient traffic", no burn alert
