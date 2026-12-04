@@ -1,0 +1,58 @@
+# Owner: Sagor. Run from the repo root.
+PY      ?= python3
+VENV    := backend/.venv
+BIN     := $(VENV)/bin
+DB      ?= data/sardar.db
+export PYTHONPATH := backend/src
+
+.PHONY: setup venv fixtures migrate api api-8001 api-8002 worker lb web test lint gen-api reset kill-8001
+
+setup: venv fixtures migrate  ## venv + deps + fixtures + migrations (+ npm install when frontend/ exists)
+	@if [ -f frontend/package.json ]; then cd frontend && npm install; fi
+	@[ -f .env ] || (cp .env.example .env && echo ".env created from .env.example - put your ANTHROPIC_API_KEY in it")
+
+venv:
+	@[ -x $(BIN)/python ] || $(PY) -m venv $(VENV)
+	$(BIN)/pip install -q --upgrade pip
+	$(BIN)/pip install -q -e 'backend[dev]'
+
+fixtures:  ## copy organizer fixtures (pset_final is read-only, never edited)
+	@[ -d pset_final/fixtures ] || (echo "pset_final/ missing: git clone https://github.com/LotifurShabbir/pset_final.git pset_final" && exit 1)
+	rm -rf fixtures && cp -r pset_final/fixtures fixtures
+
+migrate:
+	$(BIN)/python -m sardar.adapters.store.migrate --db $(DB)
+
+api-8001:
+	SARDAR_INSTANCE=api-8001 $(BIN)/uvicorn sardar.app.main:app --port 8001
+api-8002:
+	SARDAR_INSTANCE=api-8002 $(BIN)/uvicorn sardar.app.main:app --port 8002
+api:  ## two instances (R17)
+	$(MAKE) -j2 api-8001 api-8002
+
+worker:
+	$(BIN)/python -m sardar.app.worker
+
+lb:  ## nginx on :8080 in front of 8001/8002 (needs: sudo apt install nginx)
+	@command -v nginx >/dev/null || (echo "nginx not installed: sudo apt install nginx" && exit 1)
+	mkdir -p var/nginx
+	nginx -p $(CURDIR)/var/nginx -c $(CURDIR)/infra/nginx.conf -g 'daemon off;'
+
+web:  ## vite :5173; proxies /api to nginx :8080, or straight to :8001 when nginx is not installed
+	cd frontend && VITE_API_TARGET=$$(command -v nginx >/dev/null && echo http://localhost:8080 || echo http://localhost:8001) npm run dev
+
+lint:
+	$(BIN)/ruff check backend
+
+test: lint
+	cd backend && .venv/bin/pytest
+
+gen-api:  ## regenerate frontend/src/api/types.ts from the running API's OpenAPI
+	cd frontend && npm run gen:api
+
+reset:  ## wipe local data (events, incidents) and re-migrate
+	rm -f $(DB) $(DB)-wal $(DB)-shm
+	$(MAKE) migrate
+
+kill-8001:  ## R17 demo: kill one API instance
+	-pkill -f 'uvicorn sardar.app.main:app --port 8001'

@@ -1,0 +1,80 @@
+"""Apply backend/migrations/*.sql in filename order, once each. Owner: Sagor.
+
+Usage: python -m sardar.adapters.store.migrate [--db data/sardar.db]
+Prefixes keep owners apart: 00_sagor_*, 10_milon_*, 20_omi_*, 30_ebratul_*.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sqlite3
+from pathlib import Path
+
+MIGRATIONS_DIR = Path(__file__).resolve().parents[4] / "migrations"
+
+
+def connect(db_path: str | Path) -> sqlite3.Connection:
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def migrate(db_path: str | Path, migrations_dir: Path = MIGRATIONS_DIR) -> list[str]:
+    conn = connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)"
+        )
+        done = {r[0] for r in conn.execute("SELECT name FROM schema_migrations")}
+        applied: list[str] = []
+        for path in sorted(migrations_dir.glob("*.sql")):
+            if path.name in done:
+                continue
+            conn.execute("BEGIN")
+            try:
+                for statement in path.read_text(encoding="utf-8").split(";\n"):
+                    if statement.strip():
+                        conn.execute(statement)
+                conn.execute(
+                    "INSERT INTO schema_migrations(name, applied_at) VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+                    (path.name,),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+            applied.append(path.name)
+        return applied
+    finally:
+        conn.close()
+
+
+def pending(db_path: str | Path, migrations_dir: Path = MIGRATIONS_DIR) -> list[str]:
+    if not Path(db_path).exists():
+        return [p.name for p in sorted(migrations_dir.glob("*.sql"))]
+    conn = sqlite3.connect(str(db_path))
+    try:
+        try:
+            done = {r[0] for r in conn.execute("SELECT name FROM schema_migrations")}
+        except sqlite3.OperationalError:
+            done = set()
+        return [p.name for p in sorted(migrations_dir.glob("*.sql")) if p.name not in done]
+    finally:
+        conn.close()
+
+
+def main() -> None:
+    from sardar.app.config import settings
+
+    parser = argparse.ArgumentParser(description="Apply SQL migrations")
+    parser.add_argument("--db", default=str(settings().db_path))
+    args = parser.parse_args()
+    applied = migrate(args.db)
+    print(f"migrations applied: {applied or 'none (up to date)'} -> {args.db}")
+
+
+if __name__ == "__main__":
+    main()
