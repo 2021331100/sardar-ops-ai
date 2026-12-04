@@ -371,13 +371,13 @@ class SqliteStore:
         """rows: (ts_iso, trace_id, span_id, parent_id, name, ms, status, process, attrs_json)."""
         if rows:
             with self._tx() as conn:
-                conn.executemany("INSERT INTO spans(ts, trace_id, span_id, parent_id, name, ms, status, process, "
+                conn.executemany("INSERT INTO platform_spans(ts, trace_id, span_id, parent_id, name, ms, status, process, "
                                  "attrs_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
     def prune_telemetry(self, before: datetime) -> None:
         with self._tx() as conn:
             conn.execute("DELETE FROM api_requests WHERE ts < ?", (iso(before),))
-            conn.execute("DELETE FROM spans WHERE ts < ?", (iso(before),))
+            conn.execute("DELETE FROM platform_spans WHERE ts < ?", (iso(before),))
 
     def request_samples(self, since: datetime, route: str | None = None,
                         method: str | None = None) -> list[tuple[str, int, float]]:
@@ -391,7 +391,7 @@ class SqliteStore:
             return [tuple(r) for r in conn.execute(sql, args).fetchall()]
 
     def recent_spans(self, limit: int = 50, prefix: str | None = None) -> list[dict]:
-        sql, args = "SELECT ts, trace_id, span_id, parent_id, name, ms, status, process, attrs_json FROM spans", []
+        sql, args = "SELECT ts, trace_id, span_id, parent_id, name, ms, status, process, attrs_json FROM platform_spans", []
         if prefix:
             sql, args = sql + " WHERE name LIKE ?", [prefix + "%"]
         with self._conn() as conn:
