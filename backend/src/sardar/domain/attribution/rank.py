@@ -23,7 +23,7 @@ from datetime import datetime
 from typing import Any
 
 from ..correlate.labels import normalise_service
-from .classify import UPSTREAM_ERROR
+from .classify import POOL_OVERFLOW, UPSTREAM_ERROR
 from .mechanism import (
     _MODE_FIELDS,
     direction_supports,
@@ -101,16 +101,33 @@ def rank_candidates(
     expected_signals: tuple[str, ...] = (),
     caller: str | None = None,
     discriminator: str | None = None,
+    elevated: bool | None = None,
+    rates: tuple[float, float] | None = None,
 ) -> RankResult:
+    result = _rank(mode=mode, callee=callee, signals=signals, changes=changes, window_end=window_end,
+                   expected_signals=expected_signals, caller=caller, discriminator=discriminator,
+                   elevated=elevated, rates=rates)
+    _account_for_every_change(result, changes, mode, window_end)
+    return result
+
+
+def _rank(*, mode, callee, signals, changes, window_end, expected_signals, caller, discriminator,
+          elevated, rates) -> RankResult:
     result = RankResult(verdict=DECLINED)
+    if elevated is False:
+        _latent(result, changes, window_end, rates)
+        return result
     present = {name: v for name, v in signals.items() if v}
     for sig in expected_signals:
         if not any(sig in name for name in present):
             result.missing_evidence.append(f"metric {sig} is not present in the collected telemetry")
 
     if not mesh_can_cause(mode):
-        reason = ("the upstream returned the error itself at both reporters; no mesh setting produces this"
-                  if mode == UPSTREAM_ERROR else f"no configuration field is known to produce '{mode}'")
+        if mode == UPSTREAM_ERROR:
+            reason = (discriminator or "the service returned the error itself with no proxy flag") + (
+                "; no mesh setting produces this")
+        else:
+            reason = f"no configuration field is known to produce '{mode}'"
         for ch in changes:
             if _get(ch, "field") and _get(ch, "source") in ("git", "gitops") and _get(ch, "object_kind") in _MESH_KINDS:
                 result.ruled_out.append(RuledOutChange(_get(ch, "id"), _describe(ch), f"mesh configuration exonerated: {reason}"))
@@ -250,3 +267,64 @@ def _correlated_outside_mesh(result: RankResult, callee: str | None, changes: li
         result.question = ("The mesh is exonerated. Which of these non-mesh changes on "
                            f"{callee} caused the upstream errors, if any: "
                            + "; ".join(c.object_ref for c in result.candidates) + "?")
+
+
+def _latent(result: RankResult, changes: list[Any], window_end: datetime, rates: tuple[float, float] | None) -> None:
+    """No failure above baseline: nothing can be attributed. A change that lowered a capacity
+    limit is listed by mechanism, as a limit that binds only under more load than this window had."""
+    shown = (f": {rates[0]:.3%} of requests failed in the window, {rates[1]:.3%} before it"
+             if rates else "")
+    result.missing_evidence.append(f"no failure above the baseline in the failing window{shown}")
+    latent = []
+    for ch in changes:
+        fld = _get(ch, "field")
+        effective = _get(ch, "synced_at") or _get(ch, "at")
+        if not fld or _get(ch, "object_kind") not in _MESH_KINDS:
+            continue
+        if effective is not None and effective > window_end:
+            continue
+        if not field_matches_mode(fld, POOL_OVERFLOW):
+            continue
+        if direction_supports(POOL_OVERFLOW, _get(ch, "previous"), _get(ch, "current")).supports is not True:
+            continue
+        latent.append(ch)
+    latent.sort(key=lambda c: (_get(c, "synced_at") or _get(c, "at")) or window_end, reverse=True)
+    for i, ch in enumerate(latent, start=1):
+        result.candidates.append(RankedCandidate(
+            object_ref=f"{_get(ch, 'object_kind')}/{_get(ch, 'object_name')}", field=_get(ch, "field"),
+            previous=_get(ch, "previous"), current=_get(ch, "current"), change_event_id=_get(ch, "id"),
+            sha=_get(ch, "sha"), source=_get(ch, "source"), at=_get(ch, "synced_at") or _get(ch, "at"),
+            mechanism=f"latent {POOL_OVERFLOW}: {_get(ch, 'field')} lowered "
+                      f"{_get(ch, 'previous')} -> {_get(ch, 'current')}; binds only when load exceeds it",
+            signals_matched=(), co_changes=(), rank=i,
+            reason="lowers a capacity limit, so it can fail at peak load; no overflow was observed in this window"))
+    if latent:
+        result.question = ("No failure is visible above the baseline. Check the peak-hour overflow counters for "
+                           + "; ".join(c.object_ref + " " + c.field for c in result.candidates) + ".")
+
+
+def _account_for_every_change(result: RankResult, changes: list[Any], mode: str, window_end: datetime) -> None:
+    """Every change in the window ends up either a candidate or ruled out with a reason."""
+    seen = {c.change_event_id for c in result.candidates} | {r.change_event_id for r in result.ruled_out}
+    for ch in changes:
+        cid = _get(ch, "id")
+        if cid in seen:
+            continue
+        effective = _get(ch, "synced_at") or _get(ch, "at")
+        verb = str(_get(ch, "message") or "").split(" ")[0]
+        if effective is not None and effective > window_end:
+            reason = "took effect after the failing window"
+        elif _get(ch, "source") == "k8s_audit" and verb in ("get", "list", "watch"):
+            reason = f"read-only API call ({verb}); it changes nothing"
+        elif not _get(ch, "field") and _get(ch, "source") == "git":
+            # a commit whose content cannot be read can be neither proven nor excluded
+            result.missing_evidence.append(
+                f"{_describe(ch)}: the change's content is not recoverable"
+                + (f" ({_get(ch, 'message')})" if _get(ch, "message") else "")
+                + "; it can be neither proven nor excluded")
+            continue
+        elif not _get(ch, "field"):
+            reason = "records an event, not a field change"
+        else:
+            reason = f"no mechanism links {_get(ch, 'object_kind')}/{_get(ch, 'object_name')} {_get(ch, 'field')} to {mode}"
+        result.ruled_out.append(RuledOutChange(cid, _describe(ch), reason))

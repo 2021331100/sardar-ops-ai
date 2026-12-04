@@ -20,6 +20,10 @@ from ..correlate.join import CorrelationBundle, dominant
 from ..correlate.labels import normalise_service
 from .classify import ModeTally, classify
 
+# a window is "failing" only if its failing share is at least twice the baseline and at
+# least this many absolute points above it (0.1 percentage points)
+ELEVATED_MIN_DELTA = 0.001
+
 
 @dataclass
 class FailureProfile:
@@ -27,6 +31,16 @@ class FailureProfile:
     callees: dict[str, int] = field(default_factory=dict)
     path: str = ""
     notes: list[str] = field(default_factory=list)
+    # failing share of requests in the failing window and in the earlier part of the same series;
+    # baseline_rate is None when the data holds no earlier period to compare with
+    window_rate: float | None = None
+    baseline_rate: float | None = None
+
+    def elevated(self) -> bool | None:
+        """True when the window fails clearly more than before; None when there is nothing to compare."""
+        if self.window_rate is None or self.baseline_rate is None:
+            return None
+        return self.window_rate >= 2 * self.baseline_rate and self.window_rate - self.baseline_rate >= ELEVATED_MIN_DELTA
 
     @property
     def mode(self) -> str | None:
@@ -84,6 +98,7 @@ def profile_from_counters(series: list[Any], last_points: int, name: str = "isti
     """Profile the last ``last_points`` samples of request counters."""
     prof = FailureProfile(path="metrics")
     resets = gaps = 0
+    totals = {"window": [0.0, 0.0], "before": [0.0, 0.0]}  # [requests, failures]
     for s in series:
         s_name = s.get("name") if isinstance(s, dict) else getattr(s, "name", None)
         if s_name != name:
@@ -94,16 +109,25 @@ def profile_from_counters(series: list[Any], last_points: int, name: str = "isti
         inc, r, g = counter_increase(window)
         resets += r
         gaps += g
-        if inc <= 0:
-            continue
         fc = classify(labels.get("response_code"), labels.get("response_flags"), labels.get("reporter"))
-        if fc.mode == "none":
+        failing = fc.mode != "none"
+        totals["window"][0] += max(inc, 0)
+        totals["window"][1] += max(inc, 0) if failing else 0
+        if last_points > 0 and len(values) > 2 * (last_points + 1):
+            before, _, _ = counter_increase(values[: -(last_points)])
+            totals["before"][0] += max(before, 0)
+            totals["before"][1] += max(before, 0) if failing else 0
+        if inc <= 0 or not failing:
             continue
         prof.tally.add(fc, round(inc))
         if str(labels.get("reporter", "")).lower() in ("source", "waypoint"):
             dest = normalise_service(labels.get("destination_service"))
             if dest:
                 prof.count_callee(dest, round(inc))
+    if totals["window"][0] > 0:
+        prof.window_rate = totals["window"][1] / totals["window"][0]
+    if totals["before"][0] > 0:
+        prof.baseline_rate = totals["before"][1] / totals["before"][0]
     if resets:
         prof.notes.append(f"{resets} counter reset(s) handled")
     if gaps:

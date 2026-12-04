@@ -16,6 +16,7 @@ from datetime import datetime
 
 from ..agent.injection import detect_injection
 from ..correlate.join import CorrelationBundle, correlate, dominant
+from ..correlate.labels import normalise_service
 from ..types import (
     Attribution,
     Candidate,
@@ -27,7 +28,7 @@ from ..types import (
     RuledOut,
     Span,
 )
-from .classify import expected_metrics, flag_from_log_text
+from .classify import UPSTREAM_ERROR, expected_metrics, flag_from_log_text
 from .profile import FailureProfile, counter_increase, profile_from_calls, profile_from_counters
 from .rank import ATTRIBUTED, DECLINED, NEEDS_CHOICE, RankResult, rank_candidates
 
@@ -152,6 +153,28 @@ def _narrative(
 
 
 # ------------------------------------------------------------------ use case
+_ERROR_LEVELS = {"ERROR", "FATAL", "CRITICAL"}
+
+
+def _dependency_lines(logs: list[LogLine], callee: str | None) -> list[str]:
+    """The failing upstream's own error logs, when they name what it depends on (statement scenario L).
+
+    Proxy access logs (with response flags) are excluded: they describe the request, not the service.
+    """
+    if callee is None:
+        return []
+    out = []
+    for line in logs:
+        if normalise_service(line.service) != callee or str(line.level).upper() not in _ERROR_LEVELS:
+            continue
+        if line.attrs.get("response_flags") is not None:
+            continue
+        system = line.attrs.get("db.system") or line.attrs.get("peer.service")
+        on = f" ({system})" if system else ""
+        out.append(f"{callee}'s own log {line.id} names an upstream dependency{on}: {line.message.strip()[:160]}")
+    return out[:3]
+
+
 def attribute(
     inputs: AttributionInputs, *, failure_window_points: int = 60, produced_by: str = "rules"
 ) -> AttributionOutcome:
@@ -186,6 +209,8 @@ def attribute(
         expected_signals=expected_metrics(mode),
         caller=dominant(callers),
         discriminator=profile.tally.discriminator(),
+        elevated=profile.elevated(),
+        rates=(profile.window_rate, profile.baseline_rate) if profile.elevated() is False else None,
     )
 
     flag = _MODE_FLAG.get(mode)
@@ -244,6 +269,8 @@ def attribute(
     ]
 
     missing = list(rank.missing_evidence)
+    if rank.verdict != ATTRIBUTED and mode == UPSTREAM_ERROR:
+        missing.extend(_dependency_lines(inputs.logs, profile.callee()))
     unknowns = list(bundle.gaps) + list(profile.notes)
     cause = candidates[0] if rank.verdict == ATTRIBUTED and candidates else None
     verdict = rank.verdict
@@ -285,7 +312,7 @@ def attribute(
         cause=cause,
         candidates=candidates,
         ruled_out=ruled_out,
-        failure_mode=None if mode == "unknown" else mode,
+        failure_mode=None if mode == "unknown" or profile.elevated() is False else mode,
         intent=intent,
         intent_reason=intent_reason,
         missing_evidence=missing,
