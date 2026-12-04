@@ -17,7 +17,7 @@
 | Frontend | React 18 + Vite + TypeScript, react-router, @tanstack/react-query (polling ২ সেকেন্ড), Tailwind (শুধু `ui/tokens` থেকে আসা theme), recharts, lucide-react |
 | Port | API `8001`, `8002` · nginx `8080` · frontend dev `5173` (proxy → 8080) |
 | সময় | DB-তে সব UTC ISO-8601; UI-তে BST (`+06:00`) |
-| ID format | `INC-0001`, `PLAN-0001`, `ACT-0001`, `EVT-000001`, `RUN-0001` — প্রতিটার counter store থেকে আসে (Sagor) |
+| ID format | `INC-0001`, `PLAN-0001`, `ACT-0001`, `EVT-000001`, `RUN-0001`, `JOB-000001` (outbox job) — প্রতিটার counter store থেকে আসে (Sagor) |
 | Fixture reading | `config/adapters.yaml` → `fixtures.reading: corrected | part1` (default `corrected`) |
 
 **Domain core নিয়ম:** `sardar/domain/**` শুধু standard library (`dataclasses`, `enum`, `datetime`, `typing`, `re`, `json`, `math`, `statistics`, `hashlib`) import করবে। pydantic, fastapi, sqlite3, httpx, anthropic, yaml, subprocess — কিছুই নয়। `backend/tests/test_architecture.py` এটা চেক করে।
@@ -271,7 +271,30 @@ class IncidentCommand(Protocol): # Sagor (driving port; API ও worker এটা
 class Stage(Protocol):           # প্রত্যেক stage মালিক নিজের stage class বানায়
     name: str
     def run(self, ctx: PipelineContext) -> StageResult: ...
+class RunCatalog(Protocol):      # Milon implement করবে (scenario_runs); worker run_id থেকে run লোড করে
+    def get_run(self, run_id: str) -> ScenarioRun | None: ...                   # না পেলে None, কখনো অন্য run নয়
 ```
+
+### Pipeline runner-এর নিয়ম (`domain/pipeline.py`, Sagor)
+- **Stage event লিখবে না, ফেরত দেবে।** `StageResult.events`-এ রাখো (`from sardar.domain.pipeline import stage_event` → `stage_event(EventType.X, payload)`)। Runner `IncidentCommand.record()` দিয়ে incident-এ লেখে; `id/seq/ts/entity_id` runner বসায়। Payload CONTRACTS §৫ মেনে হবে (যেমন `indicator_computed`-এ পুরো SliReport), নইলে projection append বাতিল করে।
+- Incident খোলার আগের event (Collect/Observe) runner জমিয়ে রাখে, incident খোলার পর লেখে।
+- Status যা runner বদলায়: Observe-এর পর `ctx.anomaly` থাকলে `open()` (signature dedup), না থাকলে chain শেষ, incident নেই · Correlate-এর আগে `DETECTED/NEEDS_REVIEW → ATTRIBUTING` · Attribute-এর পর `ctx.attribution.verdict == "attributed"` হলে `ATTRIBUTED`, নইলে `NEEDS_REVIEW` এবং chain থামে · Decide-এর পর `ATTRIBUTED → PLANNING`। এর পরের সব transition Ebratul-এর stage নিজে করে (`IncidentCommand` constructor-এ পায়)।
+- Stage-এর constructor-এ dependency লাগলে class-এ `@classmethod from_services(cls, services)` রাখো; `services`-এ আছে `store, command, clock, run_catalog, span, enqueue()` (`app/deps.py: Services`)। না থাকলে stage no-arg বানানো হয়।
+- Stage তালিকা ও ক্রম: `config/adapters.yaml → pipeline.stages`।
+
+### Worker job (outbox) — topic ও payload
+| topic | payload | handler |
+|---|---|---|
+| `run_pipeline` | `{run_id}` (শুরু থেকে) বা `{incident_id, from_stage?}` (resume, default `correlate`) | Sagor (built-in) |
+| `resume_pipeline` | `{incident_id, from_stage}` | Sagor (built-in) |
+| `execute_action` | Ebratul ঠিক করবে | Ebratul |
+| `verify` | Ebratul ঠিক করবে | Ebratul |
+
+- Job রাখা: state change-এর সাথে → `append(events, outbox=[{"topic", "payload"}])` / `IncidentCommand.record(..., outbox=[...])` (এক transaction)। State change ছাড়া (যেমন scenario replay) → `services.enqueue(topic, payload, job_id?)`; একই `job_id` দুবার = একটাই job।
+- Delivery at-least-once (lease 60 s, তারপর অন্য worker নেয়)। Side effect idempotent রাখা handler-এর দায়িত্ব।
+- `DomainError` (NotFound, InvalidTransition…) = স্থায়ী ব্যর্থতা → সাথে সাথে dead-letter। `VersionConflict` ও অন্য exception → `worker.max_attempts` পর্যন্ত retry।
+- **অন্যের handler-এর জায়গা (এই path-এ বানালেই worker নিজে তুলে নেবে, কাউকে `deps.py` ধরতে হবে না):** `backend/src/sardar/adapters/remediation/jobs.py` → `JOB_HANDLERS: dict[str, Callable[[dict, Services], None]]`, `PERIODIC: list[Callable[[Services], None]]` (যেমন `check_timeouts`, heartbeat-এর সাথে প্রতি ৫ সেকেন্ডে চলে)। Handler নেই এমন topic queue-তে থেকে যায়, হারায় না।
+- `RunCatalog` adapter-এর জায়গা: `backend/src/sardar/adapters/ingest/runs.py` → `class RunCatalogAdapter(store)` (Milon)।
 
 Stage class-এর জায়গা: `domain/slo/stage.py: CollectStage, ObserveStage` (Milon) · `domain/correlate/stage.py: CorrelateStage`, `domain/attribution/stage.py: AttributeStage`, `domain/learn/stage.py: LearnStage` (Omi) · `domain/remediation/stage.py: DecideStage, RemediateStage`, `domain/verify/stage.py: VerifyStage` (Ebratul)। DecideStage নিজের ভেতরে Milon-এর `assess_impact` ডাকে।
 
@@ -288,6 +311,7 @@ class DomainEvent: id: str; seq: int | None; entity_id: str; entity_type: str   
 | type | কে লেখে | payload-এ যা থাকবে |
 |---|---|---|
 | `incident_detected` | Sagor (open) | anomaly signature, service, run_id |
+| `observation_added` | Sagor (open, dedup) | একই signature-এর anomaly খোলা incident-এ যোগ হলো: signature, service, kind, run_id, detected_at, detail |
 | `indicator_computed` | Milon | SliReport (dict), config_version |
 | `slo_config_changed` | Milon | before, after |
 | `severity_changed` | Milon (impact) / Sagor (PATCH) | from, to, reason |
@@ -308,7 +332,6 @@ class DomainEvent: id: str; seq: int | None; entity_id: str; entity_type: str   
 | `scenario_replayed` | Milon | run_id, scenario, seed, reading |
 | `alert_fired` / `alert_cleared` | Sagor | alert name, condition, value |
 | `learning_applied` | Omi | correction id, decision changed |
-| `observation_added` | Sagor (open, dedup) | একই signature খোলা incident-এ যোগ হলো: signature, service, kind, run_id, detail |
 
 **Payload ও linking নিয়ম:** domain dataclass পাঠালে `domain/codec.py`-এর `to_jsonable()` দিয়ে dict বানাও। `indicator_computed`-এ SliReport পুরো payload বা `payload["sli"]`, `recovery_verified`-এ Verification পুরো payload বা `payload["verification"]`, `plan_proposed`-এ `payload["id"]` = plan id। Plan বা action-এর event-এ `correlation_id = incident id` দেবে, তাহলে `GET /history/{incident_id}`-এ সেগুলোও আসবে। Incident event লেখো `IncidentCommand.record()` দিয়ে (`incident_detected`, `status_changed`, `incident_reopened` এভাবে লেখা যায় না)।
 
