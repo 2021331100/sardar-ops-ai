@@ -1,6 +1,6 @@
 """ID generation (CONTRACTS.md §1). Owner: Sagor. Standard library only.
 
-Formats: INC-0001, PLAN-0001, ACT-0001, EVT-000001, RUN-0001. Counters live in the store
+Formats: INC-0001, PLAN-0001, ACT-0001, EVT-000001, RUN-0001, JOB-000001 (outbox jobs). Counters live in the store
 (adapters/store), the domain only knows the format.
 """
 
@@ -14,6 +14,7 @@ ID_FORMATS: dict[str, tuple[str, int]] = {
     "action": ("ACT", 4),
     "event": ("EVT", 6),
     "run": ("RUN", 4),
+    "job": ("JOB", 6),
 }
 
 
