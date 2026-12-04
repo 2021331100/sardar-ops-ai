@@ -1,5 +1,5 @@
 // Owner: Ebratul. Every step waiting for a human, with the guard that held it and the time left before
-// it escalates (R15). An approval covers one step with its exact arguments.
+// it escalates (R15), and the in-app notifications. An approval covers one step with its exact arguments.
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -30,6 +30,7 @@ import {
 } from "../plan/api";
 import { ActionArgs, ErrorBanner, GuardChain } from "../plan/parts";
 import { Countdown } from "./Countdown";
+import NotificationsPanel from "./NotificationsPanel";
 
 type Decision = "approve" | "reject" | "escalate";
 const verb: Record<Decision, string> = { approve: "Approve", reject: "Reject", escalate: "Escalate" };
@@ -163,6 +164,8 @@ export default function ApprovalsPage() {
           />
         )}
       </Panel>
+
+      <NotificationsPanel />
 
       <Panel
         title="Decided"

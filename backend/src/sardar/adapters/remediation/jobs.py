@@ -6,7 +6,8 @@ Sagor's worker imports this module (deps.JOB_MODULES) and picks up:
   verify          {incident_id, plan_id}
                   runs only while the incident is VERIFYING and not yet recovered, so a redelivered job
                   (or the Verify stage having already run) is a no-op, not a dead letter
-  PERIODIC        approval timeouts -> escalate (never auto-approve)
+  PERIODIC        approval timeouts -> escalate (never auto-approve); notifications relay (event history ->
+                  in-app inbox + structured log, Observer)
 
 `wire(services)` builds RemediationService + VerifyService once per database from Sagor's Services
 bundle (store, command, clock, run_catalog). The API routers use the same function, and importing
@@ -16,6 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from sardar.adapters.notification.relay import NotificationRelay, hub_for
 from sardar.adapters.remediation.factory import Services as Remediation
 from sardar.adapters.remediation.factory import build, fixtures_root
 from sardar.adapters.remediation.fixture_feed import FixtureRunLookup
@@ -68,7 +70,33 @@ def approval_timeouts(services: Any) -> None:
     wire(services).remediation.check_timeouts()
 
 
+def notification_mode() -> str:
+    """adapters.yaml ports.notification: in_app (inbox + log line) | log (log line only)."""
+    from sardar.app.config import load_yaml
+
+    return str(((load_yaml("adapters") or {}).get("ports") or {}).get("notification", "in_app"))
+
+
+def notifications(services: Any) -> NotificationRelay:
+    """The relay from the event history to the notification subscribers (one per database)."""
+    from sardar.app.config import settings  # lazy: app imports this module
+
+    db = settings().db_path
+    mode = notification_mode()
+    key = (str(db), mode)
+    if key not in _relays:
+        _relays[key] = NotificationRelay(services.store, hub_for(mode, db), db)
+    return _relays[key]
+
+
+def notify_tick(services: Any) -> None:
+    with saga_span("job.notifications"):
+        notifications(services).tick()
+
+
+_relays: dict[tuple[str, str], NotificationRelay] = {}
+
 JOB_HANDLERS = {"execute_action": execute_action, "verify": verify}
-PERIODIC = [approval_timeouts]
+PERIODIC = [approval_timeouts, notify_tick]
 
 remediation_stage.register_wiring(wire)

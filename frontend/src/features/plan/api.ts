@@ -264,6 +264,7 @@ export const keys = {
   history: (id: string) => ["history", id] as const,
   sagas: (id: string) => ["sagas", id] as const,
   approvals: ["approvals", "pending"] as const,
+  notifications: ["notifications"] as const,
   controls: ["controls"] as const,
 };
 
@@ -288,6 +289,33 @@ export const useHistory = (id: string) =>
 export const usePendingApprovals = () =>
   useQuery({ queryKey: keys.approvals, queryFn: () => api.get<PendingApproval[]>("/approvals?state=pending") });
 
+export interface Notice {
+  id: number;
+  event_id: string;
+  incident_id: string | null;
+  type: string;
+  level: "action" | "warning" | "info";
+  title: string;
+  body: string;
+  actor: string;
+  at: string;
+  link: string | null;
+  read_at: string | null;
+  read_by: string | null;
+}
+
+export interface Inbox {
+  items: Notice[];
+  unread: { total: number; action?: number; warning?: number; info?: number };
+  mode: string;
+}
+
+export const useNotifications = (unread = false) =>
+  useQuery({
+    queryKey: [...keys.notifications, unread],
+    queryFn: () => api.get<Inbox>(`/notifications?limit=30${unread ? "&unread=true" : ""}`),
+  });
+
 export const useControls = () =>
   useQuery({ queryKey: keys.controls, queryFn: () => api.get<ControlsView>("/controls/autonomy") });
 
@@ -303,6 +331,7 @@ export function useWrite<TVars, TOut>(fn: (vars: TVars) => Promise<TOut>, incide
         }
       }
       qc.invalidateQueries({ queryKey: keys.approvals });
+      qc.invalidateQueries({ queryKey: keys.notifications });
       qc.invalidateQueries({ queryKey: keys.controls });
     },
   });
