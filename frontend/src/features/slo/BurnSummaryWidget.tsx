@@ -2,7 +2,8 @@
 import { Link } from "react-router-dom";
 import { Empty, Panel, SeverityBadge, Skeleton, Table } from "../../ui";
 import { useSloOverview } from "./api";
-import { burn, pct } from "./format";
+import { burn } from "./format";
+import { BudgetMeter } from "./viz";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 
@@ -21,15 +22,25 @@ export default function BurnSummaryWidget() {
     .filter((i) => i.status !== "RESOLVED" && i.sli)
     .sort((a, b) => (b.sli!.single_window_burn ?? 0) - (a.sli!.single_window_burn ?? 0))
     .slice(0, 3);
-  const budgetLeft = overview.data?.services.map((s) => `${s.service} ${pct(s.budget_remaining_ratio, 1)} left`).join(" · ");
+  const services = overview.data?.services ?? [];
 
   return (
     <Panel
       title="Worst burn"
-      description={budgetLeft || "No five-minute run measured yet."}
+      description={services.length ? "Open incidents by burn, and budget left per service" : "No five-minute run measured yet."}
       actions={<Link className="text-accent underline" to="/slo">SLO page</Link>}
       flush
     >
+      {services.length > 0 && (
+        <ul className="m-0 grid list-none grid-cols-1 gap-x-6 gap-y-2 border-b border-border p-4 md:grid-cols-2">
+          {services.map((s) => (
+            <li key={s.service} className="flex items-center gap-3">
+              <span className="w-36 shrink-0 truncate font-mono">{s.service}</span>
+              <div className="flex-1"><BudgetMeter remaining={s.budget_remaining_ratio} compact /></div>
+            </li>
+          ))}
+        </ul>
+      )}
       {incidents.isLoading ? (
         <Skeleton variant="rows" count={3} label="Loading burn" />
       ) : worst.length === 0 ? (
@@ -45,7 +56,7 @@ export default function BurnSummaryWidget() {
             { id: "sev", header: "Severity", cell: (i) => <SeverityBadge severity={i.severity} /> },
             { id: "burn", header: "Burn", numeric: true, cell: (i) => burn(i.sli!.single_window_burn) },
             { id: "tiers", header: "Firing tiers", cell: (i) => i.sli!.tiers.filter((t) => t.firing).map((t) => t.tier).join(", ") || "none" },
-            { id: "budget", header: "Budget left", numeric: true, cell: (i) => pct(i.sli!.budget_remaining_ratio, 1) },
+            { id: "budget", header: "Budget left", cell: (i) => <BudgetMeter remaining={i.sli!.budget_remaining_ratio} compact /> },
           ]}
         />
       )}

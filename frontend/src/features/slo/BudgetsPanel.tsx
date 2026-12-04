@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Panel, SeverityBadge, StatusBadge, Table, Timestamp } from "../../ui";
 import { useBudgets } from "./api";
 import { int, pct } from "./format";
+import { BarList, FigureTitle } from "./viz";
 
 export function BudgetsPanel() {
   const budgets = useBudgets();
@@ -18,6 +19,27 @@ export function BudgetsPanel() {
       }
       flush
     >
+      {rows.length > 0 && (
+        <div className="border-b border-border p-4">
+          <FigureTitle hint="share of the window's error budget, largest first">Budget burned per incident</FigureTitle>
+          <BarList
+            labelWidth="w-28"
+            rows={[...rows]
+              .filter((r) => (r.share_of_budget ?? 0) > 0)
+              .sort((a, b) => (b.share_of_budget ?? 0) - (a.share_of_budget ?? 0))
+              .slice(0, 8)
+              .map((r) => ({
+                key: r.incident_id,
+                label: r.incident_id,
+                value: r.share_of_budget ?? 0,
+                display: `${pct(r.share_of_budget, 1)} · ${int(r.budget_consumed)}`,
+                tone: r.severity === "SEV-1" ? "sev1" : r.severity === "SEV-2" ? "sev2" : "sev3",
+                hint: r.service,
+              }))}
+            empty="No incident has charged the budget yet."
+          />
+        </div>
+      )}
       <Table
         label="Budget per incident"
         rows={rows}
