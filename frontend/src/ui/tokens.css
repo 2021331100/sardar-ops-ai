@@ -1,0 +1,48 @@
+/*
+ * SARDAR OPS AI design tokens. The only source of colour, type, radius and
+ * shadow values in the app. Tailwind exposes these through theme.css (v4) or
+ * tailwind-preset.ts (v3); components never hard-code a hex value.
+ */
+:root {
+  /* surfaces */
+  --bg: #f7f7f5;
+  --surface: #ffffff;
+  --surface-2: #f1f1ee;
+  --border: #e2e2dc;
+  --border-strong: #c9c9c1;
+  --overlay: rgba(28, 31, 30, 0.32);
+
+  /* text */
+  --text: #1c1f1e;
+  --text-2: #4a504d;
+  --text-3: #7a807c;
+  --on-accent: #ffffff;
+
+  /* accent: tea green */
+  --accent: #2f5d50;
+  --accent-hover: #264c41;
+  --accent-soft: #e6efeb;
+
+  /* meaning colours: always paired with a text label */
+  --sev1: #b42318;
+  --sev1-hover: #912018;
+  --sev1-soft: #fdecea;
+  --sev2: #b54708;
+  --sev2-soft: #fef3e2;
+  --sev3: #475467;
+  --sev3-soft: #eef1f4;
+  --ok: #2e7d4f;
+  --ok-soft: #e8f3ec;
+  --info: #1f5fa8;
+  --info-soft: #e8f0fa;
+
+  /* shape */
+  --radius-control: 4px; /* input, badge, button */
+  --radius-panel: 6px; /* panel, dialog */
+  --ui-shadow-dialog: 0 8px 24px rgba(0, 0, 0, 0.12);
+
+  /* type (prefixed: Tailwind owns --font-* and --shadow-* names) */
+  --ui-font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --ui-font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --row-height: 34px;
+}
