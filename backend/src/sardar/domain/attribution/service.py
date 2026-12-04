@@ -174,6 +174,21 @@ def _narrative(
     )
 
 
+def _reverted_by(cause: Candidate, changes: list[ChangeEvent]) -> ChangeEvent | None:
+    """A later change on the same object and field that put back the value the cause replaced."""
+    caused = next((c for c in changes if c.id == cause.change_event_id), None)
+    if caused is None or cause.previous is None:
+        return None
+    start = caused.synced_at or caused.at
+    for ch in sorted(changes, key=lambda c: (c.synced_at or c.at).timestamp() if (c.synced_at or c.at) else 0.0):
+        when = ch.synced_at or ch.at
+        if (ch.id != caused.id and ch.object_kind == caused.object_kind and ch.object_name == caused.object_name
+                and ch.field == caused.field and str(ch.current) == str(cause.previous)
+                and when is not None and start is not None and when > start):
+            return ch
+    return None
+
+
 # ------------------------------------------------------------------ use case
 _ERROR_LEVELS = {"ERROR", "FATAL", "CRITICAL"}
 
@@ -312,6 +327,7 @@ def attribute(
             " shared waypoint, so every caller that goes through it is affected, not only this one"
         )
     cause = candidates[0] if rank.verdict == ATTRIBUTED and candidates else None
+    reverted_note = ""
     verdict = rank.verdict
     if cause is not None:
         kinds = {e.kind for e in cause.evidence}
@@ -322,6 +338,16 @@ def attribute(
             unknowns.append("no " + ", ".join(lacking) + " record supports the cause directly")
         if not ruled_out:
             unknowns.append("no alternative change could be ruled out")
+        undone = _reverted_by(cause, inputs.changes)
+        if undone is not None:
+            reverted_note = (f" A later change ({undone.sha or undone.id}) put it back to {cause.previous}:"
+                             " the cause is removed, the symptom persists.")
+            after = (" The failures after it are the aftermath: " + profile.tally.discriminator() + "."
+                     if profile.tally.limit_came_first() else "")
+            unknowns.append(
+                f"cause removed, symptom persists: {undone.sha or undone.id} set {cause.field} back to "
+                f"{cause.previous} at {undone.at.isoformat() if undone.at else 'an unknown time'}.{after}"
+            )
 
     injection: list[tuple[EvidenceRef, list[str]]] = []
     for ch in inputs.changes:
@@ -356,7 +382,7 @@ def attribute(
         intent_reason=intent_reason,
         missing_evidence=missing,
         unknowns=unknowns,
-        narrative=_narrative(verdict, mode, callee, cause, rank.question, missing),
+        narrative=_narrative(verdict, mode, callee, cause, rank.question, missing) + reverted_note,
         injection_flags=[ref for ref, _ in injection],
         sources_searched=list(inputs.sources_searched),
         produced_by=produced_by,

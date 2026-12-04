@@ -141,17 +141,39 @@ class ModeTally:
 
     by_mode: dict[str, int] = field(default_factory=dict)
     by_mode_reporter: dict[tuple[str, str], int] = field(default_factory=dict)
+    # (mode, reporter) -> position of its first failure in the window, when the data is ordered
+    onset: dict[tuple[str, str], int] = field(default_factory=dict)
 
-    def add(self, fc: FailureClass, count: int = 1) -> None:
+    def add(self, fc: FailureClass, count: int = 1, at: int | None = None) -> None:
         if fc.mode in (NONE,):
             return
         self.by_mode[fc.mode] = self.by_mode.get(fc.mode, 0) + count
         key = (fc.mode, fc.reporter or "unknown")
         self.by_mode_reporter[key] = self.by_mode_reporter.get(key, 0) + count
+        if at is not None:
+            self.onset[key] = min(at, self.onset.get(key, at))
+
+    def _first(self, mode: str, reporters: set[str] | None = None) -> int | None:
+        times = [t for (m, r), t in self.onset.items() if m == mode and (reporters is None or r in reporters)]
+        return min(times) if times else None
+
+    def limit_came_first(self) -> bool:
+        """The caller's sidecar refused (UO at a source reporter) before the upstream returned 503s itself.
+
+        The application errors that follow are the aftermath of the limit (retries keep the upstream
+        overloaded after the limit is gone), not an independent upstream failure.
+        """
+        if not self.genuine_upstream_error():
+            return False
+        overflow = self._first(POOL_OVERFLOW, _SOURCE_REPORTERS)
+        upstream = self._first(UPSTREAM_ERROR)
+        return overflow is not None and upstream is not None and overflow < upstream
 
     def dominant(self) -> str | None:
         if not self.by_mode:
             return None
+        if self.limit_came_first():
+            return POOL_OVERFLOW
         return max(self.by_mode.items(), key=lambda kv: (kv[1], kv[0]))[0]
 
     def genuine_upstream_error(self) -> bool:
@@ -163,6 +185,9 @@ class ModeTally:
         """Plain-language discriminator between a mesh limit and an application failure."""
         overflow_src = sum(v for (m, r), v in self.by_mode_reporter.items()
                            if m == POOL_OVERFLOW and r in _SOURCE_REPORTERS)
+        if overflow_src and self.limit_came_first():
+            return ("UO at reporter=source (mesh limit) came first; application 503 at both reporters followed it "
+                    "(the upstream stayed overloaded after the limit)")
         if overflow_src and self.genuine_upstream_error():
             return "UO at reporter=source (mesh limit) and application 503 at both reporters (upstream error) are both present"
         if overflow_src:

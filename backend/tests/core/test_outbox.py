@@ -89,3 +89,33 @@ def test_outbox_written_in_same_transaction_as_state_change(store):
     store.append([ev], outbox=[{"topic": "verify", "payload": {"x": 1}}])
     job = store.claim_next(["verify"], "w")
     assert job["event_id"] == "EVT-000001"
+
+
+def _platform_event(eid: str):
+    from sardar.domain.events import DomainEvent
+
+    return DomainEvent(id=eid, seq=None, entity_id="RUN-0001", entity_type="platform", type="scenario_replayed",
+                       actor="system", role="system", ts=datetime.now(UTC), payload={"run_id": "RUN-0001"},
+                       correlation_id=None)
+
+
+def test_append_on_shares_the_callers_transaction(store):
+    """append_on writes events + outbox on the caller's connection: commit keeps both, rollback drops both."""
+    from sardar.adapters.store.migrate import connect
+
+    job = [{"id": "replay-RUN-0001", "topic": "run_pipeline", "payload": {"run_id": "RUN-0001"}}]
+    conn = connect(store.db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        store.append_on(conn, [_platform_event("EVT-rolled-back")], job)
+        conn.execute("ROLLBACK")
+        assert store.load("RUN-0001") == [] and store.queue_stats()["depth"] == 0
+
+        conn.execute("BEGIN IMMEDIATE")
+        store.append_on(conn, [_platform_event("EVT-kept")], job)
+        conn.execute("COMMIT")
+    finally:
+        conn.close()
+    assert [e.id for e in store.load("RUN-0001")] == ["EVT-kept"]
+    claimed = store.claim_next(["run_pipeline"], "w1")
+    assert claimed["id"] == "replay-RUN-0001" and claimed["payload"] == {"run_id": "RUN-0001"}

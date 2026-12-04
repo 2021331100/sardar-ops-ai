@@ -1,7 +1,7 @@
 // Owner: Milon. /slo: service table, then the selected service's detail, config editor and budgets.
 import { useState } from "react";
 import { Badge, Empty, Field, Panel, Select, SeverityBadge, Skeleton, Table, type Column } from "../../ui";
-import { useRuns, useSloOverview, type SloOverviewRow } from "./api";
+import { useRuns, useServices, useSloOverview, type SloOverviewRow } from "./api";
 import { BudgetsPanel } from "./BudgetsPanel";
 import { ConfigEditor } from "./ConfigEditor";
 import { burn, int, pct, tierBurn } from "./format";
@@ -50,6 +50,9 @@ export default function SloPage() {
   const rows = overview.data?.services ?? [];
   const selected = service ?? rows[0]?.service;
   const activeRun = runId || overview.data?.run?.id || runs.data?.[0]?.id;
+  // no five-minute rows (a Part II run): report on the edge service the SLO config names
+  const services = useServices();
+  const edgeService = services.data?.find((s) => s.edge_path)?.service ?? services.data?.[0]?.service;
 
   return (
     <div className="flex flex-col gap-4">
@@ -97,7 +100,7 @@ export default function SloPage() {
       </Panel>
 
       {selected && activeRun && <ServiceDetail service={selected} runId={activeRun} />}
-      {!rows.length && activeRun && <ServiceDetail service="payments-api" runId={activeRun} />}
+      {!rows.length && activeRun && edgeService && <ServiceDetail service={edgeService} runId={activeRun} />}
 
       <ConfigEditor />
       <BudgetsPanel />

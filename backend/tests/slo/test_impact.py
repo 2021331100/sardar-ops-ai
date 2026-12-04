@@ -104,7 +104,7 @@ def test_off_edge_failures_are_internal_sev2_not_sev1():
 
 def test_shedding_without_user_burn_is_sev3():
     d = _decide(other_excluded_failures={"mesh-local-rate-limit": 900})
-    assert d.severity == "SEV-3" and "900 requests removed" in d.reason
+    assert d.severity == "SEV-3" and "900 failed requests removed" in d.reason
 
 
 def test_low_traffic_never_pages():

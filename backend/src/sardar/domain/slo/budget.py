@@ -26,7 +26,12 @@ class ErrorBudget:
 def error_budget(objective: float, window_days: int, requests_per_second: float, consumed_bad: float) -> ErrorBudget:
     expected = requests_per_second * SECONDS_PER_DAY * window_days
     total = (1.0 - objective) * expected
-    remaining = max(0.0, 1.0 - consumed_bad / total) if total else 0.0
+    if total:
+        remaining = max(0.0, 1.0 - consumed_bad / total)
+    else:
+        # no expected traffic (a Part II run, or a fixture without requests_per_second): nothing was
+        # allowed, so nothing charged leaves the budget untouched and any charge exhausts it
+        remaining = 0.0 if consumed_bad else 1.0
     return ErrorBudget(
         objective=objective,
         window_days=window_days,

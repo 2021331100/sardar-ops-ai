@@ -91,6 +91,7 @@ class LokiLogQuery:
         self.client = client or httpx.Client(timeout=timeout)
         self.breaker = shared_breaker("logs.loki")
         self.last_error: str | None = None
+        self.limit_note: str | None = None  # set when the last answer was cut at LIMIT
 
     def _get(self, query: str, start: datetime, end: datetime) -> dict:
         r = self.client.get(
@@ -100,7 +101,8 @@ class LokiLogQuery:
                 "start": _ns(start),
                 "end": _ns(end),
                 "limit": LIMIT,
-                "direction": "forward",
+                # newest first: when the limit cuts, the end of the window (where the failure is) stays
+                "direction": "backward",
             },
             headers={"X-Loki-Response-Encoding-Flags": "categorize-labels"},
         )
@@ -129,6 +131,11 @@ class LokiLogQuery:
             )
         self.last_error = None
         lines = [LogLine(**d) for d in from_otlp_logs(to_otlp(payload), run_id)]
+        self.limit_note = (
+            f"Loki answered the {LIMIT}-line limit; only the newest {LIMIT} lines of the window were read"
+            if len(lines) >= LIMIT
+            else None
+        )
         if lines and hasattr(self.fallback, "store_logs"):
             self.fallback.store_logs(lines)  # a cited live record must open later (evidence links)
         return sorted(lines, key=lambda x: (x.ts is None, x.ts, x.id))
@@ -141,4 +148,6 @@ class LokiLogQuery:
         text = f"LogQL {logql(kw.get('service'), kw.get('trace_id'), kw.get('request_id'))} @ {self.base_url}"
         if self.last_error:
             text += f" (Loki unavailable: {self.last_error}; served from the evidence store)"
+        elif self.limit_note:
+            text += f" ({self.limit_note})"
         return text

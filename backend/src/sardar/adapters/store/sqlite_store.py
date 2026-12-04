@@ -94,44 +94,61 @@ class SqliteStore:
         if not events:
             return
         with self._tx() as conn:
-            if expected_version is not None:
-                entity_ids = {e.entity_id for e in events}
-                if len(entity_ids) != 1:
-                    raise ValueError("expected_version needs all events on one entity")
-                (entity_id,) = entity_ids
-                (current,) = conn.execute("SELECT COUNT(*) FROM events WHERE entity_id = ?", (entity_id,)).fetchone()
-                if current != expected_version:
-                    raise VersionConflict(
-                        f"{entity_id} changed concurrently",
-                        detail=f"expected version {expected_version}, found {current}; reload and retry",
-                    )
+            self.append_on(conn, events, outbox, expected_version)
+
+    def append_on(
+        self,
+        conn: sqlite3.Connection,
+        events: list[DomainEvent],
+        outbox: list[dict] | None = None,
+        expected_version: int | None = None,
+    ) -> None:
+        """``append`` on a connection the caller already holds in a write transaction.
+
+        For adapters that must write their own rows and the audit events in one transaction
+        (e.g. a scenario replay: run + ``scenario_replayed`` + ``run_pipeline`` job). The caller
+        owns BEGIN IMMEDIATE / COMMIT / ROLLBACK; this only writes events, outbox and projections.
+        """
+        if not events:
+            return
+        if expected_version is not None:
+            entity_ids = {e.entity_id for e in events}
+            if len(entity_ids) != 1:
+                raise ValueError("expected_version needs all events on one entity")
+            (entity_id,) = entity_ids
+            (current,) = conn.execute("SELECT COUNT(*) FROM events WHERE entity_id = ?", (entity_id,)).fetchone()
+            if current != expected_version:
+                raise VersionConflict(
+                    f"{entity_id} changed concurrently",
+                    detail=f"expected version {expected_version}, found {current}; reload and retry",
+                )
+        for e in events:
+            conn.execute(
+                "INSERT INTO events(id, entity_id, entity_type, type, actor, role, ts, payload_json, correlation_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    e.id, e.entity_id, e.entity_type, e.type, e.actor, e.role, iso(e.ts),
+                    json.dumps(to_jsonable(e.payload), sort_keys=True), e.correlation_id,
+                ),
+            )
+        now = iso(datetime.now(UTC))
+        for i, job in enumerate(outbox or []):
+            conn.execute(
+                "INSERT INTO outbox(id, event_id, topic, payload_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                (
+                    job.get("id") or f"{events[-1].id}-job{i}",
+                    job.get("event_id", events[-1].id),
+                    job["topic"],
+                    json.dumps(to_jsonable(job.get("payload", {})), sort_keys=True),
+                    now,
+                ),
+            )
+        try:
             for e in events:
-                conn.execute(
-                    "INSERT INTO events(id, entity_id, entity_type, type, actor, role, ts, payload_json, correlation_id) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        e.id, e.entity_id, e.entity_type, e.type, e.actor, e.role, iso(e.ts),
-                        json.dumps(to_jsonable(e.payload), sort_keys=True), e.correlation_id,
-                    ),
-                )
-            now = iso(datetime.now(UTC))
-            for i, job in enumerate(outbox or []):
-                conn.execute(
-                    "INSERT INTO outbox(id, event_id, topic, payload_json, created_at) VALUES (?, ?, ?, ?, ?)",
-                    (
-                        job.get("id") or f"{events[-1].id}-job{i}",
-                        job.get("event_id", events[-1].id),
-                        job["topic"],
-                        json.dumps(to_jsonable(job.get("payload", {})), sort_keys=True),
-                        now,
-                    ),
-                )
-            try:
-                for e in events:
-                    if e.entity_type == "incident":
-                        self._project(conn, e)
-            except sqlite3.IntegrityError as exc:  # uq_incidents_open_signature: a concurrent open won
-                raise VersionConflict("An open incident with this signature already exists", detail=str(exc)) from exc
+                if e.entity_type == "incident":
+                    self._project(conn, e)
+        except sqlite3.IntegrityError as exc:  # uq_incidents_open_signature: a concurrent open won
+            raise VersionConflict("An open incident with this signature already exists", detail=str(exc)) from exc
 
     def load(self, entity_id: str) -> list[DomainEvent]:
         with self._conn() as conn:

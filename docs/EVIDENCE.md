@@ -100,6 +100,11 @@ Limitations:
   - Each sample is keyed by series and step, so overlapping queries never double count.
   - A missing step stays `None`.
 - **How it is tested:** against a fake Prometheus HTTP API (`httpx.MockTransport`) in `tests/slo/test_prometheus_metrics.py`. The tests cover outage, breaker hold and recovery after the reset period. Label: implemented.
+- **Port swap (statement §19):** `config/adapters.yaml: ports.metrics` is read on every call by `SelectedObserveSource` (`adapters/metrics/factory.py`). Collect and Observe read it through `RunCatalogAdapter.observe_source`, and the SLO routers use it too.
+  - With `prometheus`, each stored window sample and each 72 h counter series is read from Prometheus for the same window and labels. The sample ids stay the stored ones, so evidence links keep resolving.
+  - Run facts and request observations always come from the replayed store, because Prometheus has no per-request records.
+  - If Prometheus cannot answer, the store's values are served instead. The report then shows `metrics_served_by: fixture (failover: …)`, and the open breaker shows in `/ready`.
+  - Tests: `tests/slo/test_review_fixes.py` (the swap, counters from Prometheus, failover). Label: implemented. Before this fix (issue #21) the setting was accepted but had no effect.
 - **Not run against the real stack:** this run did not use `pset_final/stack` because Docker Desktop was not running on the test machine. Label for a live run: **proposed** (not yet measured).
 
 ## Simulated post-remediation telemetry
@@ -113,8 +118,15 @@ Limitations:
 | G: out-of-band fix while an Argo CD self-heal controller owns the object | flapping | healthy for 30 s, then 14% again |
 | Cause removed, retry policy declared, incident rate ≥ 5%, no load-shedding | storm | errors persist |
 | Nothing changed | unchanged | incident rate continues |
+| The cluster holds no live value for a faulty field (for example, the ref is spelled differently) | unchanged, reason starts with `gap:` | not counted as recovered (issue #21) |
 
 Limitation: the error rates in the generated window come from the fixture's incident window and from `config/slo.yaml: simulation`. They are not taken from a running mesh.
+
+## Platform's own SLO (R13)
+
+| Route | Workload | Result | Label |
+|---|---|---|---|
+| `GET /api/incidents` | 102 incidents; concurrency 8; 30 s; client-side wall time | p50 46 ms, p95 75 ms, p99 121 ms; 0 failures | measured |
 
 ## Not yet covered by Milon's part
 
