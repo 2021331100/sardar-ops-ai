@@ -45,6 +45,20 @@ def test_list_detail_and_filters(env):
     assert detail["status"] == "DETECTED" and detail["service"] == "ledger-service"
 
 
+def test_list_rows_equal_the_detail_docs(env):
+    # the list sends the stored projection docs as they are; they must stay identical to the detail route
+    client, svc = env
+    a = open_incident(svc)
+    svc.transition(a.id, Status.ATTRIBUTING, "correlate", "auto-agent", "agent")
+    open_incident(svc, "availability:fx-rates-service", "fx-rates-service")
+    r = client.get("/api/incidents")
+    assert r.headers["content-type"].startswith("application/json")
+    rows = r.json()
+    assert len(rows) == 2
+    for row in rows:
+        assert row == client.get(f"/api/incidents/{row['id']}").json()
+
+
 def test_unknown_filter_value_is_422(env):
     client, _ = env
     r = client.get("/api/incidents", params={"status": "DONE"})
