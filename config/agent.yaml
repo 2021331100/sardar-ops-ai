@@ -1,0 +1,34 @@
+# SARDAR OPS AI - agent configuration (owner: Omi). R15, R16.
+# Guardrails are enforced in code (backend/src/sardar/domain/agent/guardrails.py),
+# not by this file or by a prompt. Tool allowlist and autonomy levels live in
+# config/safety.yaml (Ebratul) and are read through policy.allowed_tools() / autonomy_for().
+
+reasoning:
+  adapter: llm               # llm | rules | fault   (fault replays pset_final/fixtures/agentic/llm-faults.json)
+  fallback: rules            # used when the LLM breaker is open or the key is missing
+  llm:
+    provider: anthropic
+    api_key_env: ANTHROPIC_API_KEY   # set in .env, never here
+    models:
+      heavy: claude-sonnet-5-5       # attribute, assess_intent, narrate
+      light: claude-haiku-5-5        # classify_log
+    timeout_seconds: 30
+    max_output_tokens: 2048
+  fault:
+    file: pset_final/fixtures/agentic/llm-faults.json
+
+budgets:                     # per incident
+  max_agent_steps: 12
+  max_tool_calls: 30
+  max_tokens: 60000
+  max_wall_clock_seconds: 300
+  max_identical_plans: 2
+
+input_guardrail:
+  untrusted_sources: [commit_message, pr_text, log_line, span_attribute]
+  flag_on_injection: true    # writes injection_flagged and drops proposals derived from flagged text
+
+attribution:
+  candidate_lookback_hours: 72     # search changes this far before the failure window
+  require_evidence_kinds: [metric, log, span]
+  min_ruled_out: 1
