@@ -39,9 +39,20 @@ def wire(services: Any) -> Remediation:
             db_path=s.db_path, fixtures=fixtures_root(s.fixtures_dir, s.repo_root), safety_raw=load_yaml("safety"),
             slo_raw=load_yaml("slo"), command=services.command, store=services.store, clock=services.clock,
             runs=FixtureRunLookup(s.db_path, catalog=getattr(services, "run_catalog", None)),
-            mode=remediation_mode, trace=saga_span,
+            mode=remediation_mode, trace=saga_span, seed_root=seed_fixtures,
         )
     return _wired[key]
+
+
+def seed_fixtures(seed: int) -> Any:
+    """The fixture set a seeded replay was made from (Milon's replay.fixtures_root). It never generates:
+    the replay already did, and a set that is not complete is NOT_FOUND, never another seed's data."""
+    from sardar.adapters.ingest import replay  # lazy: app imports this module
+
+    try:
+        return replay.fixtures_root(seed, generate=False)
+    except TypeError:   # replay.fixtures_root before `generate` existed: a replayed seed's set is already there
+        return replay.fixtures_root(seed)
 
 
 def saga_span(name: str, **attrs: Any) -> Any:

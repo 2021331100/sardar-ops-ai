@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-import shutil
 import threading
 from datetime import UTC, datetime, timedelta
 
@@ -221,7 +220,7 @@ def test_a_half_built_repository_is_rebuilt(env):
     full = repo.git("log", "--format=%s", "main")
 
     # a build that stopped right after `git init`: the marker is still there, main does not resolve
-    shutil.rmtree(repo.root)
+    git_pr.remove_tree(repo.root)
     repo.root.mkdir(parents=True)
     repo.git("init", "-q", "-b", "main")
     (repo.root.parent / ".building").touch()
@@ -267,3 +266,39 @@ def test_the_controller_revert_tick_reads_history_once_per_action(env, monkeypat
     n = len(reads)
     assert svc.check_controller_reverts(now=after + timedelta(minutes=1)) == []
     assert len(reads) == n, "an action already handled is not read again"
+
+
+# ------------------------------------------------------------------ Windows: no fcntl
+
+def test_the_lock_uses_msvcrt_where_there_is_no_fcntl(monkeypatch, tmp_path):
+    """Windows has no fcntl: the per-run lock takes msvcrt.locking on byte 0 and always releases it."""
+    import sys
+    import types
+
+    calls = []
+    fake = types.SimpleNamespace(LK_LOCK=1, LK_UNLCK=0,
+                                 locking=lambda fd, mode, n: calls.append(("lock" if mode == 1 else "unlock", n)))
+    monkeypatch.setitem(sys.modules, "fcntl", None)       # `import fcntl` raises ImportError
+    monkeypatch.setitem(sys.modules, "msvcrt", fake)
+    with open(tmp_path / ".git-lock", "a+b") as fh:
+        with git_pr.file_lock(fh):
+            assert calls == [("lock", 1)]
+        assert calls == [("lock", 1), ("unlock", 1)]
+        try:
+            with git_pr.file_lock(fh):
+                raise RuntimeError("git failed")
+        except RuntimeError:
+            pass
+    assert calls[-1] == ("unlock", 1), "released even when the git sequence fails"
+
+
+def test_remove_tree_deletes_read_only_git_objects(tmp_path):
+    import os
+    import stat
+
+    obj = tmp_path / "repo" / ".git" / "objects" / "ab" / "cdef"
+    obj.parent.mkdir(parents=True)
+    obj.write_text("blob")
+    os.chmod(obj, stat.S_IREAD)   # git writes objects read-only; Windows will not delete such a file
+    git_pr.remove_tree(tmp_path / "repo")
+    assert not (tmp_path / "repo").exists()

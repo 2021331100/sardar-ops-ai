@@ -10,14 +10,13 @@ manifest, checks the schema and pool values, and confirms that later commits are
 Repositories live under `<db dir>/gitops/<db name>/<run id>/infra-mesh` (git-ignored runtime data).
 
 Two API instances and the worker can work on the same run at once, so every sequence that changes a
-repository (build, PR branch, CI's trial merge, merge, revert, branch delete) holds an exclusive `fcntl`
+repository (build, PR branch, CI's trial merge, merge, revert, branch delete) holds an exclusive file
 lock on `<run id>/.git-lock`. A build that stops half-way leaves `<run id>/.building` behind and the next
 call rebuilds the repository from scratch. CI's merge check uses `git merge-tree --write-tree` (git 2.38+)
 and a trial `merge --no-commit` that is always aborted on older git.
 """
 from __future__ import annotations
 
-import fcntl
 import functools
 import os
 import re
@@ -46,6 +45,47 @@ MERGE_TREE_WRITE_TREE = (2, 38)   # first git with `merge-tree --write-tree`
 
 class GitError(RuntimeError):
     pass
+
+
+def remove_tree(path: Path) -> None:
+    """shutil.rmtree that also removes read-only files: git writes its objects read-only, and Windows
+    refuses to delete those."""
+    import stat
+
+    def writable_then_retry(func: Any, target: str, _exc: Any) -> None:
+        os.chmod(target, os.stat(target).st_mode | stat.S_IWRITE | stat.S_IREAD)
+        func(target)
+
+    shutil.rmtree(path, onerror=writable_then_retry)
+
+
+@contextmanager
+def file_lock(fh: Any) -> Iterator[None]:
+    """Exclusive lock on an open file, blocking until it is free: `fcntl.flock` on POSIX, `msvcrt.locking` on
+    Windows (which has no fcntl). Each holder opens the file itself, so threads of one process wait too."""
+    try:
+        import fcntl
+    except ImportError:   # Windows
+        import msvcrt
+
+        fh.seek(0)
+        while True:
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)   # retries for about 10 s, then raises
+                break
+            except OSError:
+                continue
+        try:
+            yield
+        finally:
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        return
+    fcntl.flock(fh, fcntl.LOCK_EX)
+    try:
+        yield
+    finally:
+        fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 @functools.lru_cache(maxsize=1)
@@ -104,7 +144,7 @@ class GitRepo:
                "HOME": str(self.root.parent)}
         if date:
             env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = date
-        return subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", *args],
+        return subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", "-c", "core.autocrlf=false", *args],
                               cwd=self.root, env=env, capture_output=True, text=True, check=False)
 
     def exists(self) -> bool:
@@ -146,12 +186,8 @@ class GitPrAdapter:
         """Exclusive per-run lock across processes and threads (one open file description per holder)."""
         path = self.base / run_id / ".git-lock"
         path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "a") as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(fh, fcntl.LOCK_UN)
+        with open(path, "a+b") as fh, file_lock(fh):
+            yield
 
     # ------------------------------------------------------------------ build
     def ensure(self, snapshot: SafetySnapshot) -> dict:
@@ -166,7 +202,7 @@ class GitPrAdapter:
         if repo.exists() and not building.exists():
             return {"path": str(repo.root), "head": repo.head(), "created": False}
         if repo.root.exists():
-            shutil.rmtree(repo.root)
+            remove_tree(repo.root)
         repo.root.mkdir(parents=True, exist_ok=True)
         building.touch()
         repo.git("init", "-q", "-b", "main")
@@ -202,7 +238,7 @@ class GitPrAdapter:
         for path, doc in docs.items():
             target = repo.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(_dump(doc), encoding="utf-8")
+            target.write_text(_dump(doc), encoding="utf-8", newline="\n")
 
     # ------------------------------------------------------------------ pull requests
     def preview(self, run_id: str, spec: dict) -> dict:
@@ -237,7 +273,7 @@ class GitPrAdapter:
             try:
                 for f in spec["fields"]:
                     _set_path(doc, f["field"], f["to_value"])
-                (repo.root / spec["path"]).write_text(_dump(doc), encoding="utf-8")
+                (repo.root / spec["path"]).write_text(_dump(doc), encoding="utf-8", newline="\n")
                 repo.git("add", spec["path"])
                 repo.git("commit", "-q", "-m", spec["title"] + "\n\n" + spec.get("body", ""))
             finally:
