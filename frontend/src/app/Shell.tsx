@@ -6,6 +6,8 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { Banner, PAGES, Tooltip, cx, type SectionFamily } from "../ui";
+import { useIncidents } from "../features/incidents/api";
+import { usePendingApprovals } from "../features/plan/api";
 import { usePlatformStatus } from "../features/platform/usePlatformStatus";
 import { ROLES, useRole } from "./role";
 
@@ -31,6 +33,30 @@ const NAV_TONE: Record<SectionFamily, { icon: string; strip: string }> = {
 };
 
 const NAV = PAGES.map((p) => ({ to: p.path, label: p.title, icon: ICONS[p.path] ?? LayoutGrid, end: p.path === "/", tone: NAV_TONE[p.color] }));
+type NavItem = (typeof NAV)[number];
+
+/**
+ * The nav follows the work: Overview, then the three workflow pages in the order an incident moves
+ * through them (numbered), then the pages that watch and configure the system.
+ */
+const GROUPS: { title?: string; numbered?: boolean; paths: string[] }[] = [
+  { paths: ["/"] },
+  { title: "Workflow", numbered: true, paths: ["/scenarios", "/incidents", "/approvals"] },
+  { title: "Monitor", paths: ["/slo", "/platform"] },
+  { title: "Configure", paths: ["/controls", "/learn"] },
+];
+const NAV_GROUPS = GROUPS.map((g) => ({
+  ...g,
+  items: g.paths.map((path) => NAV.find((n) => n.to === path)).filter((n): n is NavItem => n !== undefined),
+}));
+
+/** Live counts beside the workflow pages: incidents not resolved, steps waiting for approval. */
+function useNavCounts(): Record<string, number> {
+  const incidents = useIncidents();
+  const pending = usePendingApprovals();
+  const open = (incidents.data ?? []).filter((i) => i.status !== "RESOLVED" && i.status !== "ESCALATED").length;
+  return { "/incidents": open, "/approvals": pending.data?.length ?? 0 };
+}
 
 function EnvironmentBar({ onMenu }: { onMenu: () => void }) {
   const { role, setRole } = useRole();
@@ -142,6 +168,7 @@ function NavRail({ drawer, onClose }: { drawer?: boolean; onClose?: () => void }
   const collapsed = drawer ? false : rail.collapsed;
   const toggle = drawer ? (onClose ?? (() => {})) : rail.toggle;
   const ToggleIcon = drawer ? X : collapsed ? PanelLeftOpen : PanelLeftClose;
+  const counts = useNavCounts();
   return (
     <nav
       aria-label="Main"
@@ -156,41 +183,30 @@ function NavRail({ drawer, onClose }: { drawer?: boolean; onClose?: () => void }
         <img src="/logo.svg" alt="" width={20} height={20} className="shrink-0" />
         {!collapsed && <span className="truncate">SARDAR OPS AI</span>}
       </div>
-      <ul className="m-0 list-none p-0 py-2">
-        {NAV.map(({ to, label, icon: Icon, end, tone }) => {
-          const link = (
-            <NavLink
-              to={to}
-              end={end}
-              onClick={drawer ? onClose : undefined}
-              aria-label={collapsed ? label : undefined}
-              className={({ isActive }) =>
-                cx(
-                  "flex h-9 w-full items-center gap-2.5 border-l-2",
-                  collapsed ? "justify-center px-0" : "pl-[14px] pr-4",
-                  isActive
-                    ? cx(tone.strip, "bg-nav-surface font-medium text-nav-text-strong")
-                    : "border-transparent text-nav-text hover:bg-nav-surface hover:text-nav-text-strong",
-                )
-              }
-            >
-              <Icon size={16} aria-hidden className={cx("shrink-0", tone.icon)} />
-              {!collapsed && <span className="truncate">{label}</span>}
-            </NavLink>
-          );
-          return (
-            <li key={to}>
-              {collapsed ? (
-                <Tooltip content={label} side="right" className="flex w-full">
-                  {link}
-                </Tooltip>
+      <div className="flex flex-col gap-1 overflow-y-auto py-2">
+        {NAV_GROUPS.map((g) => (
+          <div key={g.title ?? "home"} className="flex flex-col">
+            {g.title &&
+              (collapsed ? (
+                <div aria-hidden className="mx-3 my-1.5 border-t border-nav-border" />
               ) : (
-                link
-              )}
-            </li>
-          );
-        })}
-      </ul>
+                <div className="px-4 pb-1 pt-3 text-sm font-medium text-nav-text">{g.title}</div>
+              ))}
+            <ul className="m-0 list-none p-0" aria-label={g.title}>
+              {g.items.map((item, i) => (
+                <NavEntry
+                  key={item.to}
+                  item={item}
+                  step={g.numbered ? i + 1 : undefined}
+                  count={counts[item.to]}
+                  collapsed={collapsed}
+                  onClick={drawer ? onClose : undefined}
+                />
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
       <div className="mt-auto border-t border-nav-border">
         {!collapsed && <div className="px-4 pt-2 text-sm text-nav-text">Times shown in BST (UTC+6)</div>}
         <Tooltip content={drawer ? "Close navigation" : collapsed ? "Expand navigation  [" : "Collapse navigation  ["} side="right" className="flex w-full">
@@ -210,6 +226,73 @@ function NavRail({ drawer, onClose }: { drawer?: boolean; onClose?: () => void }
         </Tooltip>
       </div>
     </nav>
+  );
+}
+
+function NavEntry({
+  item: { to, label, icon: Icon, end, tone },
+  step,
+  count,
+  collapsed,
+  onClick,
+}: {
+  item: NavItem;
+  step?: number;
+  count?: number;
+  collapsed: boolean;
+  onClick?: () => void;
+}) {
+  const name = step ? `Step ${step}: ${label}` : label;
+  const link = (
+    <NavLink
+      to={to}
+      end={end}
+      onClick={onClick}
+      aria-label={collapsed ? name : undefined}
+      className={({ isActive }) =>
+        cx(
+          "relative flex h-9 w-full items-center gap-2.5 border-l-2",
+          collapsed ? "justify-center px-0" : "pl-[14px] pr-3",
+          isActive
+            ? cx(tone.strip, "bg-nav-surface font-medium text-nav-text-strong")
+            : "border-transparent text-nav-text hover:bg-nav-surface hover:text-nav-text-strong",
+        )
+      }
+    >
+      {step && !collapsed ? (
+        <span
+          aria-hidden
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-nav-border font-mono text-sm leading-none"
+        >
+          {step}
+        </span>
+      ) : (
+        <Icon size={16} aria-hidden className={cx("shrink-0", tone.icon)} />
+      )}
+      {!collapsed && <span className="truncate">{label}</span>}
+      {!!count && (
+        <span
+          aria-label={`${count} waiting`}
+          className={cx(
+            "inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-nav-accent px-1.5 font-mono text-sm leading-none text-nav-bg tabular-nums",
+            collapsed ? "absolute right-1 top-0.5 h-4 min-w-4 px-1" : "ml-auto",
+          )}
+        >
+          {count}
+        </span>
+      )}
+    </NavLink>
+  );
+  return (
+    <li>
+      {collapsed ? (
+        <Tooltip content={name} side="right" className="flex w-full">
+          {link}
+        </Tooltip>
+      ) : (
+        link
+      )}
+    </li>
   );
 }
 

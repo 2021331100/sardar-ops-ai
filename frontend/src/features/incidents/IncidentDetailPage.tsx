@@ -4,7 +4,6 @@ import { ArrowLeft } from "lucide-react";
 import { Link, useParams } from "react-router-dom";
 import {
   AutonomyBadge,
-  Banner,
   Empty,
   Mono,
   SeverityBadge,
@@ -21,6 +20,7 @@ import TrajectoryTab from "../trajectory/TrajectoryTab";
 import { useIncident } from "./api";
 import HistoryTab from "./HistoryTab";
 import SummaryTab from "./SummaryTab";
+import WorkflowPanel from "./WorkflowPanel";
 
 export default function IncidentDetailPage() {
   const { id = "" } = useParams();
@@ -36,14 +36,15 @@ export default function IncidentDetailPage() {
       <Link to="/incidents" className="flex w-fit items-center gap-1 text-sm text-text-2 hover:text-text">
         <ArrowLeft size={14} aria-hidden /> Incidents
       </Link>
-      <header className="flex flex-col gap-2">
+      <header className="flex flex-col gap-3 rounded-md border border-l-4 border-border border-l-sec-sky bg-surface px-4 py-4 shadow-panel sm:px-6">
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="font-mono text-lg font-semibold">{inc.id}</h1>
+          <h1 className="m-0 font-mono text-lg font-semibold">{inc.id}</h1>
           <SeverityBadge severity={inc.severity} />
           <StatusBadge status={inc.status} />
           <AutonomyBadge level={inc.autonomy} />
         </div>
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-text-2">
+        <p className="m-0 max-w-[80ch] text-md text-text">{inc.summary}</p>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm text-text-2">
           <span>
             Service <Mono>{inc.service}</Mono>
           </span>
@@ -67,15 +68,11 @@ export default function IncidentDetailPage() {
             </span>
           )}
         </div>
-        <p>{inc.summary}</p>
       </header>
 
-      {inc.status === "NEEDS_REVIEW" && (
-        <Banner tone="warning" title="Waiting for a human review">
-          The pipeline stopped here. Open the Cause tab to confirm, correct or decline the attribution.
-        </Banner>
-      )}
+      <WorkflowPanel incident={inc} />
 
+      <div id="incident-tabs" className="scroll-mt-4">
       <Tabs
         syncHash
         tabs={[
@@ -88,6 +85,7 @@ export default function IncidentDetailPage() {
           { id: "history", color: "slate", label: "History", content: <HistoryTab incidentId={inc.id} /> },
         ]}
       />
+      </div>
     </div>
   );
 }

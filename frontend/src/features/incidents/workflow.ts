@@ -1,0 +1,226 @@
+// Owner: Sagor. One incident's place in the workflow, derived only from what the server returned
+// (status, attribution, plans, sagas, approvals, history). Nothing here decides; it only reads.
+import type { StepState } from "../../ui";
+import type { Saga } from "../plan/api";
+import type { HistoryEvent, IncidentDoc } from "./api";
+
+export type StepId = "detect" | "cause" | "plan" | "approve" | "execute" | "verify" | "close";
+
+/** Which incident tab handles each step. */
+export const STEP_TAB: Record<StepId, string> = {
+  detect: "impact",
+  cause: "cause",
+  plan: "plan",
+  approve: "plan",
+  execute: "plan",
+  verify: "verify",
+  close: "verify",
+};
+
+export const STEP_LABEL: Record<StepId, string> = {
+  detect: "Detected",
+  cause: "Find cause",
+  plan: "Plan",
+  approve: "Approve",
+  execute: "Fix / PR",
+  verify: "Verify",
+  close: "Closed",
+};
+
+const ORDER: StepId[] = ["detect", "cause", "plan", "approve", "execute", "verify", "close"];
+
+/** Where each status sits in the workflow, and whether the system or a person moves it on. */
+const AT: Record<string, { step: StepId; state: StepState }> = {
+  DETECTED: { step: "cause", state: "active" },
+  ATTRIBUTING: { step: "cause", state: "active" },
+  NEEDS_REVIEW: { step: "cause", state: "waiting" },
+  ATTRIBUTED: { step: "plan", state: "waiting" },
+  PLANNING: { step: "plan", state: "waiting" },
+  AWAITING_APPROVAL: { step: "approve", state: "waiting" },
+  EXECUTING: { step: "execute", state: "active" },
+  VERIFYING: { step: "verify", state: "waiting" },
+};
+
+export interface NextAction {
+  title: string;
+  body: string;
+  /** Button words and the tab it opens; none when the system is working on its own. */
+  cta?: { label: string; tab: string };
+  tone: "accent" | "sev2" | "sev1" | "ok" | "info";
+}
+
+export interface WorkflowView {
+  steps: { id: StepId; state: StepState; detail?: string }[];
+  current: StepId | null;
+  next: NextAction;
+}
+
+export function latestSaga(sagas: Saga[] | undefined): Saga | undefined {
+  return sagas && sagas.length ? sagas[sagas.length - 1] : undefined;
+}
+
+function prLine(saga: Saga | undefined): string | undefined {
+  if (!saga?.pr) return saga ? "Rollback in the cluster" : undefined;
+  if (saga.pr.state === "merged") return "PR merged";
+  if (saga.pr.state === "closed") return "PR closed";
+  if (!saga.checks.length) return "PR open, CI running";
+  return saga.checks.every((c) => c.ok) ? "PR open, CI passed" : "PR open, CI failed";
+}
+
+/** Where an escalated incident stopped: the first step its data does not show as finished. */
+function stoppedAt(inc: IncidentDoc, saga: Saga | undefined, events: HistoryEvent[]): StepId {
+  if (!inc.attribution || inc.attribution.verdict !== "attributed") return "cause";
+  if (!inc.plan_ids.length) return "plan";
+  if (events.some((e) => e.type === "approval_rejected" || e.type === "approval_timed_out")) return "approve";
+  if (!saga || saga.status !== "done") return "execute";
+  return "verify";
+}
+
+export function workflowOf(
+  inc: IncidentDoc,
+  sagas: Saga[] | undefined,
+  pendingApprovals: number,
+  events: HistoryEvent[],
+): WorkflowView {
+  const saga = latestSaga(sagas);
+  const askedApproval = events.some((e) => e.type === "approval_requested");
+  const resolved = inc.status === "RESOLVED";
+  const escalated = inc.status === "ESCALATED";
+
+  let current: StepId | null;
+  let state: StepState;
+  if (resolved) {
+    current = null;
+    state = "done";
+  } else if (escalated) {
+    current = stoppedAt(inc, saga, events);
+    state = "blocked";
+  } else {
+    const at = AT[inc.status] ?? { step: "cause" as StepId, state: "active" as StepState };
+    current = at.step;
+    state = at.state;
+    // A revert PR held for a named human to merge is a person's step, not the system's.
+    if (current === "execute" && saga?.status === "waiting_approval") state = "waiting";
+  }
+  const ci = current ? ORDER.indexOf(current) : ORDER.length;
+
+  const details: Partial<Record<StepId, string>> = {
+    detect: inc.sli ? `Error rate ${(inc.sli.error_rate * 100).toFixed(2)}%` : undefined,
+    cause:
+      inc.attribution?.verdict === "attributed"
+        ? inc.attribution.review_state === "confirmed"
+          ? "Confirmed by a person"
+          : "Attributed"
+        : inc.status === "NEEDS_REVIEW"
+          ? "Confirm or correct it"
+          : undefined,
+    plan: inc.plan_ids.length ? `${inc.plan_ids.length} plan version${inc.plan_ids.length > 1 ? "s" : ""}` : undefined,
+    approve: pendingApprovals
+      ? `${pendingApprovals} step${pendingApprovals > 1 ? "s" : ""} waiting`
+      : ci > ORDER.indexOf("approve")
+        ? askedApproval
+          ? "Approved"
+          : "Not needed"
+        : undefined,
+    execute: prLine(saga),
+    verify: inc.verification ? (inc.verification.recovered ? "Recovered" : "Not recovered yet") : undefined,
+    close: resolved ? "Resolved" : escalated ? "Escalated to a person" : undefined,
+  };
+
+  const steps = ORDER.map((id, i) => ({
+    id,
+    state: (i < ci ? "done" : i === ci ? state : "upcoming") as StepState,
+    detail: details[id],
+  }));
+
+  return { steps, current, next: nextAction(inc, current, state, saga, pendingApprovals) };
+}
+
+function nextAction(
+  inc: IncidentDoc,
+  current: StepId | null,
+  state: StepState,
+  saga: Saga | undefined,
+  pending: number,
+): NextAction {
+  if (current === null) {
+    return {
+      tone: "ok",
+      title: "Incident resolved",
+      body: "The cause is removed and the symptom recovered. The full record is in History.",
+      cta: { label: "Read the history", tab: "history" },
+    };
+  }
+  if (state === "blocked") {
+    return {
+      tone: "sev1",
+      title: "Escalated to a person",
+      body: "The pipeline stopped and handed this incident over with its evidence. Read why, then resume with a new plan or close it by hand.",
+      cta: { label: "Review and resume", tab: "plan" },
+    };
+  }
+  switch (current) {
+    case "cause":
+      return state === "waiting"
+        ? {
+            tone: "sev2",
+            title: "Confirm the cause",
+            body: "The agent was not sure enough to go on alone. Check its evidence, then confirm, correct or decline the cause.",
+            cta: { label: "Review the cause", tab: "cause" },
+          }
+        : {
+            tone: "info",
+            title: "Finding the cause",
+            body: "Correlating telemetry, changes and dependencies. This page updates on its own.",
+            cta: { label: "Watch the agent", tab: "agent" },
+          };
+    case "plan":
+      return inc.plan_ids.length
+        ? {
+            tone: "accent",
+            title: "Run the recovery plan",
+            body: "A plan is ready. Each step passes the safety chain first; dry run it, then execute.",
+            cta: { label: "Open the plan", tab: "plan" },
+          }
+        : {
+            tone: "accent",
+            title: "Propose a recovery plan",
+            body: "The cause is known. Ask for a plan: the cheapest safe step first, each one checked by the safety chain.",
+            cta: { label: "Propose a plan", tab: "plan" },
+          };
+    case "approve":
+      return {
+        tone: "sev2",
+        title: pending > 1 ? `${pending} steps need your approval` : "A step needs your approval",
+        body: "The safety chain held a step for a person. Read its exact arguments and approve, reject or escalate with a reason.",
+        cta: { label: "Review and approve", tab: "plan" },
+      };
+    case "execute":
+      if (saga?.status === "waiting_approval") {
+        return {
+          tone: "sev2",
+          title: "Revert PR ready to merge",
+          body: "The PR is open and CI has run. Nothing reaches the cluster until a named person merges it.",
+          cta: { label: "Review the PR", tab: "plan" },
+        };
+      }
+      return {
+        tone: "info",
+        title: saga?.pr ? "Revert PR in progress" : "Running the fix",
+        body: saga?.pr
+          ? "Branch, PR, CI, merge and controller sync run in order; each step is shown in the plan."
+          : "The approved step is running. Results appear in the plan as they land.",
+        cta: { label: "Follow progress", tab: "plan" },
+      };
+    case "verify":
+    case "close":
+      return {
+        tone: "accent",
+        title: "Verify recovery and close",
+        body: "Check that the cause is gone and the SLI is back above its objective, then close with a recovery note.",
+        cta: { label: "Verify and close", tab: "verify" },
+      };
+    default:
+      return { tone: "info", title: "Detected", body: "Observe opened this incident." };
+  }
+}

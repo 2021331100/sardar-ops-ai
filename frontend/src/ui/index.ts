@@ -86,3 +86,6 @@ export type { SparklineProps } from "./Sparkline";
 export { cx } from "./lib/cx";
 export { formatBst, formatBstTime, formatUtc, formatRelative, formatDuration, toDate } from "./lib/time";
 export type { TimeInput } from "./lib/time";
+
+export { Stepper } from "./Stepper";
+export type { StepItem, StepState, StepperProps } from "./Stepper";
