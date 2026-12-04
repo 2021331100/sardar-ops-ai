@@ -90,7 +90,7 @@ export interface ActionResultDoc {
 }
 
 export interface ActionOutcome {
-  outcome: "applied" | "replayed" | "dry_run" | "failed" | "pr_opened";
+  outcome: "applied" | "replayed" | "dry_run" | "failed" | "pr_opened" | "waiting_sync";
   result?: (ActionResultDoc & { diff?: string; saga_id?: string; merge_sha?: string }) | null;
   original?: ActionResultDoc | null;
   original_event_id?: string;
