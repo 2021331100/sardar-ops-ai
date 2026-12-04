@@ -83,7 +83,7 @@ class LadderBuilder:
     def build(self, attribution: Any, impact: Any, *, plan_id: str, incident_id: str, created_at: datetime,
               created_by: str = "rules", previous_attempts: list[dict] | tuple = (),
               next_action_id: Callable[[], str] | None = None, service: str | None = None,
-              companion_fields: list[dict] | tuple = ()) -> LadderPlan:
+              companion_fields: list[dict] | tuple = (), git: dict | None = None) -> LadderPlan:
         counter = iter(range(1, 100))
         new_id = next_action_id or (lambda: f"{plan_id}-A{next(counter)}")
         verdict = _get(attribution, "verdict")
@@ -117,6 +117,8 @@ class LadderBuilder:
                 result.skipped.append(SkippedRung(level, kind, built))
             else:
                 result.plan.actions.append(built)
+                if kind == "roll_back" and git:
+                    result.plan.actions.append(self._open_revert_pr(new_id(), plan_id, built, git))
 
         reason = ("every rung above was skipped" if not result.plan.actions
                   else "if the steps above do not verify, a human takes over with the evidence bundle")
@@ -203,6 +205,34 @@ class LadderBuilder:
             undo={"kind": "roll_back", "object_ref": ref, "field": fld, "to_value": current,
                   "fields": [{"field": f["field"], "from_value": f["to_value"], "to_value": f["from_value"]}
                              for f in fields]},
+        )
+
+    def _open_revert_pr(self, action_id: str, plan_id: str, roll_back: Action, git: dict) -> Action:
+        """The same field-level revert, through Git: a PR the controller syncs after a human merges it (R11)."""
+        a = roll_back.args
+        sha = str(git.get("sha") or "")[:7]
+        fields = a["fields"]
+        names = ", ".join(f["field"].rsplit(".", 1)[-1] for f in fields)
+        protect = list(git.get("later") or [])
+        kept = "; ".join(f"{p['sha'][:7]} {p['field']}"
+                         f"{' (' + p['change_record'] + ')' if p.get('change_record') else ''}" for p in protect)
+        body = (f"Field-level revert of {sha} on {git['path']}: "
+                + ", ".join(f"{f['field']} {f['from_value']} -> {f['to_value']}" for f in fields) + ". "
+                + (f"Not `git revert {sha}` and not a checkout of the previous file revision: later commits on "
+                   f"this file stay as they are ({kept})." if protect else "No later commit touches this file."))
+        args = {"object_ref": a["object_ref"], "repo": git.get("repo") or "infra/mesh", "path": git["path"],
+                "revert_of": git.get("sha"), "change_event_id": a.get("change_event_id"), "fields": fields,
+                "field": a["field"], "from_value": a["from_value"], "to_value": a["to_value"],
+                "branch": f"sardar/revert-{sha or 'change'}-{action_id.lower()}",
+                "title": f"Revert {names} on {a['object_ref']} ({sha})", "body": body, "protect": protect,
+                "controller": git.get("controller"), "via": "git_pr"}
+        return self._action(
+            action_id, plan_id, "open_revert_pr", LadderLevel.ROLL_BACK, a["object_ref"], args,
+            idempotency=IdempotencyClass.IDEMPOTENT, reversible=True, blast="single_service",
+            note=("Git-first: a PR with the field-level patch; CI checks it, a human merges it and the controller "
+                  "syncs it, so nothing fights the controller. Compensations close the PR, revert the merge and "
+                  "resync"),
+            undo={"kind": "revert_merge", "object_ref": a["object_ref"], "path": git["path"]},
         )
 
     def _quarantine(self, new_id, plan_id, cause, impact, service, attempts) -> Action | str:

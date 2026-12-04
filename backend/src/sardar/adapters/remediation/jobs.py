@@ -34,8 +34,16 @@ def wire(services: Any) -> Remediation:
             db_path=s.db_path, fixtures=fixtures_root(s.fixtures_dir, s.repo_root), safety_raw=load_yaml("safety"),
             slo_raw=load_yaml("slo"), command=services.command, store=services.store, clock=services.clock,
             runs=FixtureRunLookup(s.db_path, catalog=getattr(services, "run_catalog", None)),
+            mode=remediation_mode,
         )
     return _wired[key]
+
+
+def remediation_mode() -> str:
+    """adapters.yaml ports.remediation, read on every plan (swap live): simulated | git_pr."""
+    from sardar.app.config import load_yaml
+
+    return str(((load_yaml("adapters") or {}).get("ports") or {}).get("remediation", "simulated"))
 
 
 def execute_action(payload: dict, services: Any) -> None:

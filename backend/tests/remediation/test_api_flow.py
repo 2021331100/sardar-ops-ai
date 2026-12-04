@@ -29,21 +29,6 @@ OWNER = {"X-Role": "service_owner", "X-Actor": "owner-demo"}
 AGENT = {"X-Role": "agent", "X-Actor": "auto-agent"}
 
 
-@pytest.fixture()
-def env(tmp_path, monkeypatch):
-    if not FIXTURES.exists():
-        pytest.skip("organizer pack not present")
-    monkeypatch.setenv("SARDAR_DB", str(tmp_path / "flow.db"))
-    monkeypatch.setenv("SARDAR_FIXTURES_DIR", str(FIXTURES))
-    app_config.settings.cache_clear()
-    migrate(app_config.settings().db_path)
-    from sardar.app.main import create_app
-    from sardar.app.routers.plans import remediation
-
-    yield TestClient(create_app()), remediation()
-    app_config.settings.cache_clear()
-
-
 def open_attributed(services, scenario: str, run_id: str = "RUN-0001", mode: str = "pool_overflow",
                     root: Path = FIXTURES) -> str:
     loaded = FixtureLoader(root).load(scenario, "corrected")

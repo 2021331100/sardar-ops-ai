@@ -5,11 +5,14 @@ it with a temp database and an in-memory run lookup.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sardar.adapters.remediation.fixture_feed import FixtureRunLookup, FixtureSafetyFeed
+from sardar.adapters.remediation.git_pr import GitPrAdapter
+from sardar.adapters.remediation.gitops_controller_sim import GitOpsControllerSim
 from sardar.adapters.remediation.sim_probe import SimTelemetryProbe
 from sardar.adapters.remediation.simulated_cluster import SimulatedClusterFactory
 from sardar.adapters.remediation.sqlite_repo import SqliteRemediationRepo
@@ -33,11 +36,13 @@ def fixtures_root(configured: Path, repo_root: Path) -> Path:
 
 
 def build(*, db_path: str | Path, fixtures: str | Path, safety_raw: dict, slo_raw: dict, command: Any, store: Any,
-          clock: Any, runs: FixtureRunLookup | None = None) -> Services:
+          clock: Any, runs: FixtureRunLookup | None = None, mode: Callable[[], str] | None = None) -> Services:
     config = parse_safety_config(safety_raw)
     runs = runs or FixtureRunLookup(db_path)
+    git = GitPrAdapter(db_path)
     remediation = RemediationService(
         command=command, store=store, repo=SqliteRemediationRepo(db_path), feed=FixtureSafetyFeed(fixtures),
         runs=runs, clusters=SimulatedClusterFactory(db_path), config=config, clock=clock,
+        git=git, sync=GitOpsControllerSim(db_path, git), mode=mode,
     )
     return Services(remediation, VerifyService(remediation, SimTelemetryProbe(fixtures, slo_raw)), runs)

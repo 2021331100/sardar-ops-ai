@@ -197,3 +197,26 @@ def kit(config):
         action=lambda **kw: make_action(config, **kw), ctx=lambda **kw: make_ctx(config, **kw), ts=ts,
         fixture_json=lambda rel: _read(FIXTURES / rel),
     )
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    """API on a temp database with the organizer fixtures: (TestClient, remediation Services)."""
+    pack = PSET / "fixtures"
+    if not pack.exists():
+        pytest.skip("organizer pack not present")
+    from fastapi.testclient import TestClient
+
+    from sardar.adapters.store.migrate import migrate
+    from sardar.app import config as app_config
+
+    monkeypatch.setenv("SARDAR_DB", str(tmp_path / "flow.db"))
+    monkeypatch.setenv("SARDAR_FIXTURES_DIR", str(pack))
+    app_config.settings.cache_clear()
+    migrate(app_config.settings().db_path)
+    from sardar.app.main import create_app
+    from sardar.app.routers.plans import remediation
+
+    yield TestClient(create_app()), remediation()
+    app_config.settings.cache_clear()
+

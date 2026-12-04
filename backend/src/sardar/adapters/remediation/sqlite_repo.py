@@ -193,3 +193,25 @@ class SqliteRemediationRepo:
             conn.execute("INSERT INTO autonomy_state(id, state_json, updated_at) VALUES (1, ?, ?) "
                          "ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json, updated_at=excluded.updated_at",
                          (json.dumps(to_jsonable(state)), iso(dt.now(UTC))))
+
+    # ------------------------------------------------------------------ sagas (R11)
+    def save_saga(self, saga: dict, at: datetime) -> None:
+        with self._tx() as conn:
+            conn.execute(
+                "INSERT INTO sagas(id, incident_id, action_id, status, updated_at, doc_json) VALUES (?,?,?,?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at, "
+                "doc_json=excluded.doc_json",
+                (saga["id"], saga["incident_id"], saga["action_id"], saga["status"], iso(at),
+                 json.dumps(to_jsonable(saga))))
+
+    def saga_for_action(self, action_id: str) -> dict | None:
+        with self._conn() as conn:
+            r = conn.execute("SELECT doc_json FROM sagas WHERE action_id = ?", (action_id,)).fetchone()
+        return json.loads(r[0]) if r else None
+
+    def sagas_for(self, incident_id: str) -> list[dict]:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT doc_json FROM sagas WHERE incident_id = ? ORDER BY rowid",
+                                (incident_id,)).fetchall()
+        return [json.loads(r[0]) for r in rows]
+

@@ -29,7 +29,7 @@ def _applied(service: RemediationService, incident_id: str) -> list[dict]:
 
 
 def cause_check(cluster: Any, applied: list[dict]) -> tuple[bool, str]:
-    rollbacks = [r for r in applied if r.get("kind") == "roll_back"]
+    rollbacks = [r for r in applied if r.get("kind") in ("roll_back", "open_revert_pr")]
     if not rollbacks:
         return False, "no executed step restores the changed field; the cause is still in place"
     notes = []
@@ -76,8 +76,13 @@ class VerifyService:
         budget_rate = 1.0 - self.probe.objective(incident.service)
         threshold = budget_rate * config.symptom_max_burn
         load_shed = any(r.get("kind") == "load_shed" for r in applied)
-        out_of_band = any((r.get("args") or {}).get("via", "apply") == "apply" for r in applied)
-        windows = [self.probe.window(snapshot.run, cluster, i, snapshot.run.sim_now, out_of_band, load_shed)
+        out_of_band = any((r.get("args") or {}).get("via", "apply") == "apply"
+                          and r.get("kind") != "open_revert_pr" for r in applied)
+        restored = [((r.get("args") or {}).get("object_ref"), f["field"], f["to_value"])
+                    for r in applied if r.get("kind") in ("roll_back", "open_revert_pr")
+                    for f in ((r.get("args") or {}).get("fields") or [])]
+        windows = [self.probe.window(snapshot.run, cluster, i, snapshot.run.sim_now, out_of_band, load_shed,
+                                     fields=restored)
                    for i in range(1, max(1, config.hold_windows) + 1)]
         seconds = sum(w["seconds"] for w in windows) or 1
         pooled = sum(w["error_rate_after"] * w["seconds"] for w in windows) / seconds
@@ -102,6 +107,8 @@ class VerifyService:
         payload = {"verification": to_jsonable(verification), "plan_id": stored.plan.id,
                    "plan_signature": signature, "threshold": threshold, "error_rate": pooled, "burn": burn,
                    "windows": [{k: v for k, v in w.items() if k != "observations"} for w in windows]}
+        if applied[-1].get("kind") == "open_revert_pr":
+            self.r.saga_verified(applied[-1]["action_id"], recovered, note, actor, role)
         if recovered:
             command.record(incident_id, E.RECOVERY_VERIFIED, actor, role, payload)
             return {"verification": to_jsonable(verification), "next": "close", "windows": payload["windows"]}
