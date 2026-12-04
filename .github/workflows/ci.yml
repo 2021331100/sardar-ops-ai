@@ -36,8 +36,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: python -m pip install -r backend/requirements.lock
-      - run: python -m pip install -e backend
+      # The lock as constraints, not requirements: it pins uvloop, which does not install on Windows and uvicorn skips there.
+      - run: python -m pip install -e backend -c backend/requirements.lock
       - run: python -c "import sardar.app.main, sardar.app.worker; print('app and worker import on Windows')"
   frontend:
     runs-on: ubuntu-latest
