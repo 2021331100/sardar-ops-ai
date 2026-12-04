@@ -4,8 +4,7 @@ from __future__ import annotations
 import copy
 
 import pytest
-from conftest import FIXTURES, MAKE_FIXTURES, load_run
-from sardar.adapters.ingest.fixture_loader import generate_fixtures
+from conftest import FIXTURES, load_run
 from sardar.domain.slo.config import parse_slo_config
 from sardar.domain.slo.evaluate import evaluate_requests
 
@@ -103,12 +102,9 @@ def test_budget_charged_on_user_visible_only(slo_config):
 
 
 @pytest.mark.slow
-def test_numbers_hold_for_another_seed(tmp_path, slo_config):
-    if not MAKE_FIXTURES.exists():
-        pytest.skip("organizer tools not present")
-    generate_fixtures(MAKE_FIXTURES, 7, tmp_path)
+def test_numbers_hold_for_another_seed(seed7_root, slo_config):
     for (scenario, reading), expected in EXPECTED.items():
-        ev = _evaluate(load_run(scenario, reading, root=tmp_path), slo_config)
+        ev = _evaluate(load_run(scenario, reading, root=seed7_root), slo_config)
         _check(ev, *expected)
 
 

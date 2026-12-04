@@ -17,6 +17,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from sardar.domain.slo.counters import CounterSeries, Timeline, parse_counters
+
 READINGS = ("corrected", "part1")
 REQUIRED_COLUMNS = ("timestamp", "route", "service", "outcome", "attempt_number", "is_canary", "mesh_rejected")
 
@@ -168,6 +170,20 @@ class FixtureLoader:
     def load_advanced(self, file: str) -> dict[str, Any]:
         """Part II scenario or variant, returned raw (72 h counters are parsed by the R8 evaluator)."""
         return _read_json(self.root / file)
+
+    def load_counters(self, file: str) -> tuple[Timeline, list[CounterSeries], dict[str, Any]]:
+        """72 h counters of a Part II file as a timeline, typed series and the file's context."""
+        data = self.load_advanced(file)
+        window = data.get("window") or {}
+        try:
+            timeline = Timeline(to_utc(window["start"]), int(window["step_seconds"]), int(window["points"]))
+        except KeyError as exc:
+            raise FixtureError(f"{file}: window.{exc.args[0]} is missing") from exc
+        series = parse_counters(data.get("counters") or [])
+        short = [s.name for s in series if len(s.values) != timeline.points]
+        if short:
+            raise FixtureError(f"{file}: {len(short)} series do not have {timeline.points} points")
+        return timeline, series, data.get("context") or {}
 
 
 def generate_fixtures(tool: str | Path, seed: int, out_dir: str | Path, timeout: int = 300) -> Path:
