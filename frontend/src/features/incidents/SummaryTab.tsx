@@ -2,11 +2,8 @@
 // what the machine proposed, what a human decided, what the system refused (and which guard said so).
 import type { ReactNode } from "react";
 import { Badge, Empty, KeyValue, Mono, Panel, Skeleton, Timestamp } from "../../ui";
+import { int, pct } from "../slo/format";
 import { column, eventLabel, eventReason, useHistory, useIncident, type HistoryEvent } from "./api";
-
-function pct(v: number | null | undefined, digits = 2): string {
-  return v === null || v === undefined ? "—" : `${(v * 100).toFixed(digits)}%`;
-}
 
 function yesNo(v: boolean | undefined): ReactNode {
   if (v === undefined) return "—";
@@ -72,7 +69,14 @@ export default function SummaryTab({ incidentId }: { incidentId: string }) {
                 { label: "SLI", value: pct(inc.sli.sli, 3), mono: true },
                 { label: "Error rate", value: pct(inc.sli.error_rate), mono: true },
                 { label: "Pages", value: yesNo(inc.sli.page) },
-                { label: "Budget consumed", value: pct(inc.budget_consumed), mono: true },
+                {
+                  label: "Budget consumed",
+                  value: inc.sli.budget_total
+                    ? `${int(inc.budget_consumed)} of ${int(inc.sli.budget_total)} (${pct((inc.budget_consumed ?? 0) / inc.sli.budget_total, 1)})`
+                    : int(inc.budget_consumed),
+                  mono: true,
+                  hint: "bad requests charged to the error budget",
+                },
                 { label: "Budget remaining", value: pct(inc.sli.budget_remaining_ratio, 1), mono: true },
               ]}
             />

@@ -1,7 +1,8 @@
-// Owner: Sagor. Incident list: ID, severity, status, service, summary, opened (BST), budget consumed; filter chips.
+// Owner: Sagor. Incident list: ID, severity, status, service, summary, opened (BST), bad requests charged to the budget; filter chips.
 import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Badge, Empty, Mono, Panel, SeverityBadge, Skeleton, StatusBadge, Table, Timestamp, type Column } from "../../ui";
+import { int } from "../slo/format";
 import { useIncidents, type IncidentDoc } from "./api";
 
 const SEVERITIES = ["SEV-1", "SEV-2", "SEV-3", "UNATTRIBUTED"];
@@ -17,10 +18,6 @@ const STATUSES = [
   "RESOLVED",
   "ESCALATED",
 ];
-
-function pct(v: number | null): string {
-  return v === null ? "—" : `${(v * 100).toFixed(1)}%`;
-}
 
 const columns: Column<IncidentDoc>[] = [
   { id: "id", header: "ID", cell: (i) => <Mono>{i.id}</Mono>, sortValue: (i) => i.id, width: 96 },
@@ -56,8 +53,8 @@ const columns: Column<IncidentDoc>[] = [
   },
   {
     id: "budget",
-    header: "Budget consumed",
-    cell: (i) => pct(i.budget_consumed),
+    header: "Bad requests",
+    cell: (i) => int(i.budget_consumed),
     sortValue: (i) => i.budget_consumed ?? -1,
     numeric: true,
     width: 140,
