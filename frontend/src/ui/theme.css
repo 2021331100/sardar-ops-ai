@@ -55,16 +55,16 @@
   --font-sans: var(--ui-font-sans);
   --font-mono: var(--ui-font-mono);
 
-  /* 12 secondary · 13 base · 15 section title · 20 page title */
+  /* 13 secondary · 14 base · 16 section title · 22 page title (one step up for legibility on a projector) */
   --text-*: initial;
-  --text-sm: 12px;
-  --text-sm--line-height: 16px;
-  --text-base: 13px;
-  --text-base--line-height: 20px;
-  --text-md: 15px;
-  --text-md--line-height: 22px;
-  --text-lg: 20px;
-  --text-lg--line-height: 28px;
+  --text-sm: 13px;
+  --text-sm--line-height: 18px;
+  --text-base: 14px;
+  --text-base--line-height: 21px;
+  --text-md: 16px;
+  --text-md--line-height: 24px;
+  --text-lg: 22px;
+  --text-lg--line-height: 30px;
 
   --radius-*: initial;
   --radius-sm: var(--radius-control);

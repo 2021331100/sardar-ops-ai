@@ -234,10 +234,10 @@ export default function UiPreview() {
           </div>
           <Panel title="Type">
             <div className="flex flex-col gap-2">
-              <p className="m-0 text-lg font-semibold">Page title · 20px / 600</p>
-              <p className="m-0 text-md font-semibold">Section title · 15px / 600</p>
-              <p className="m-0 text-base">Body · 13px / 20px. Rollback held: farhana.akter@… changed this object 4 min ago.</p>
-              <p className="m-0 text-sm text-text-2">Secondary · 12px / 16px</p>
+              <p className="m-0 text-lg font-semibold">Page title · 22px / 600</p>
+              <p className="m-0 text-md font-semibold">Section title · 16px / 600</p>
+              <p className="m-0 text-base">Body · 14px / 21px. Rollback held: farhana.akter@… changed this object 4 min ago.</p>
+              <p className="m-0 text-sm text-text-2">Secondary · 13px / 18px</p>
               <p className="m-0">
                 <Mono>Mono · trafficPolicy.connectionPool.tcp.maxConnections · a41f9c2 · 4,260 / 30,000</Mono>
               </p>

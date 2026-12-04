@@ -30,7 +30,9 @@ AGENT = {"X-Role": "agent", "X-Actor": "auto-agent"}
 
 
 def open_attributed(services, scenario: str, run_id: str = "RUN-0001", mode: str = "pool_overflow",
-                    root: Path = FIXTURES) -> str:
+                    root: Path = FIXTURES, cause_doc: dict | None = None) -> str:
+    """An ATTRIBUTED incident for `scenario`. The cause is the latest change before the decision time, or
+    `cause_doc` (an attribution cause, as Omi's stage writes it) when given."""
     loaded = FixtureLoader(root).load(scenario, "corrected")
     sim_now = datetime.fromisoformat(loaded.context["decision_time"]) if loaded.context.get("decision_time") \
         else loaded.window_end
@@ -43,9 +45,10 @@ def open_attributed(services, scenario: str, run_id: str = "RUN-0001", mode: str
     svc.transition(inc.id, Status.ATTRIBUTING, "attributing", "auto-agent", "agent")
     attribution = {
         "verdict": "attributed", "failure_mode": mode, "intent": "unknown", "intent_reason": None,
-        "cause": {"object_ref": f"{cause.object_kind}/{cause.object_name}", "field": cause.field,
-                  "previous": cause.previous, "current": cause.current, "change_event_id": cause.id,
-                  "source": "git", "mechanism": "UO pool overflow", "rank": 1, "reason": "test", "evidence": []},
+        "cause": cause_doc or {
+            "object_ref": f"{cause.object_kind}/{cause.object_name}", "field": cause.field,
+            "previous": cause.previous, "current": cause.current, "change_event_id": cause.id,
+            "source": "git", "mechanism": "UO pool overflow", "rank": 1, "reason": "test", "evidence": []},
         "candidates": [], "ruled_out": [], "missing_evidence": [], "unknowns": [], "narrative": "",
         "injection_flags": [], "sources_searched": ["git"], "produced_by": "rules",
     }

@@ -44,6 +44,7 @@ Section 1 of the raw output: the live plan for each scenario, on the shipped set
 | A | `roll_back` of the causing fields | held by `human_recency` (a human changed the object 10 min earlier), `autonomy` and `approval` | AWAITING_APPROVAL | measured |
 | F | `roll_back` | held by `human_recency`, `emergency` (EMERGENCY- change), `autonomy` and `approval` | AWAITING_APPROVAL | measured |
 | G | `roll_back` | refused by `self_heal_ownership` (`CONTROLLER_CONFLICT`: argocd reverts within 30 s); `open_revert_pr` offered next to it | ESCALATED | measured |
+| H | `escalate` only. Attribution names the earlier remediation (`source: remediation`, 20 to 0) as the cause; ladder state `remediation_caused`, roll_back skipped because it would restore the value that remediation was reverting | no automatic step runs | ESCALATED with the evidence bundle | measured (`test_remediation_caused_live.py`, shipped set and seed 7) |
 | M | `load_shed`, blast radius `multi_service` | held by `blast_radius`, `autonomy` and `approval`; the same revert is not offered again | AWAITING_APPROVAL | measured |
 | gitops-revert-conflict | `roll_back` | refused by `self_heal_ownership`, also held by `emergency` | ESCALATED | measured |
 | gitops-sync-window | `roll_back` | held by `sync_window` (argocd deny window active), `autonomy` and `approval` | AWAITING_APPROVAL | measured |
@@ -108,6 +109,7 @@ Sections 2 and 5 of the raw output.
 | A after the roll back | `recovered`: cause removed (both fields restored to Git's previous values) and symptom resolved (error rate 0.095% over 2 hold windows, burn 0.9×, limit 2×) | measured, on simulated post-remediation telemetry |
 | M | The ladder state is `cause_removed_symptom_persists`. The plan is `load_shed` plus `escalate`. After approval, verification shows the cause still removed and the symptom resolved over 2 windows. One plan was proposed, so there is no loop. | measured, on simulated telemetry |
 | A plan that keeps failing verification | Escalates after `max_identical_plans` with the full evidence bundle: attribution, plan, actions, verifications and trajectory (`test_api_flow.test_H_no_endless_retry_escalates_with_the_bundle`) | implemented |
+| H, cause is a remediation that already ran (attribution's `source: remediation`, or a roll_back in the history that set the value the cause is now at) | Ladder state `remediation_caused`: rolling it back would restore the value it was reverting, so both revisions are broken. The plan is a single `escalate` and the incident escalates at once with the bundle. Nothing runs. Tested on the shipped set and seed 7, with the cause read from the fixture through attribution's own ingest (`test_remediation_caused.py`). The Plan tab shows the reason in a banner. | implemented |
 
 Cause removed and symptom resolved are checked and reported separately, both in the API and on the Verify tab. **Label:** implemented.
 
@@ -129,10 +131,6 @@ Section 3 of the raw output.
 
 ## Known gaps
 
-- **H on the live path stops at NEEDS_REVIEW.**
-  - What happens: the attribution declines host_ejection ("no change on ledger-service touches a field that can cause host_ejection"), so no plan is made. History stays readable.
-  - What is tested: the remediation half of H, with a plan that fails verification, escalating after `max_identical_plans` with the bundle and no endless retry, is tested with an attributed cause.
-  - Where it is tracked: the attribution side is in [#19](https://github.com/2021331100/sardar-ops-ai/issues/19).
-  - **Label:** implemented for the remediation half; the live end-to-end path is open.
+- **H's raw replay output is not in the section tables of `ebratul-remediation-replay.txt`** (produced at `84b34af`, before Milon's ingest of `context.remediation_attempt` reached main in #50). The live path is measured by `test_remediation_caused_live.py` instead: HTTP replay, worker, all stages, then the plan, on the shipped set and seed 7.
 - **The sync-window case waits in `waiting_sync`** until the run's clock passes the window's end. The script stops there; the worker retry is covered by the test above.
 - **Revert PRs go to a local Git repository, not to GitHub.** With a real forge, the `GitPort` adapter would call its API. The domain saga, the guards and the ladder would not change (ADR-0005).

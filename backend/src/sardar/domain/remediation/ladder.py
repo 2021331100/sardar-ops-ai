@@ -10,6 +10,12 @@ earlier in this incident) and verification or the counters say "cause removed, s
 same revert is not offered again. A `load_shed` step comes in instead: it rejects the callers' retries and
 excess calls to the overloaded upstream so its queue can drain. It rejects traffic on purpose, so its
 blast radius is the upstream and all its callers (multi_service), which always holds it for a human.
+
+Remediation-caused state (scenario H): when the attributed cause is itself a remediation that already ran
+(attribution marks it `source: remediation`, or a roll_back in the run's history or this incident set the
+very value the cause is now at), both revisions are broken: undoing that remediation restores the value it
+was reverting, and repeating it changes nothing. No automatic step is offered, roll_back least of all: the
+plan is a single escalate with the evidence bundle, and a human chooses the next value.
 A rung that does not apply is listed in `skipped` with the reason, so the plan explains
 itself. Restart and scale are never rungs; `excluded` says why for this failure mode.
 
@@ -110,6 +116,25 @@ class LadderBuilder:
             result.plan.actions.append(self._escalate(new_id(), plan_id, why, attribution))
             for kind, level in RUNG_LEVEL.items():
                 result.skipped.append(SkippedRung(level, kind, why))
+            return result
+
+        caused_by = _remediation_caused(cause, previous_attempts)
+        if caused_by is not None:
+            ref, fld = _get(cause, "object_ref"), _get(cause, "field")
+            what = _get(caused_by, "note") or "applied earlier"
+            note = (f"the cause is a remediation that already ran: {_get(caused_by, 'action') or 'a remediation'} on "
+                    f"{ref} set {fld} to {_get(cause, 'current')} ({what})")
+            basis["state"] = "remediation_caused"
+            basis["state_note"] = (f"{note}. Rolling it back restores {_get(cause, 'previous')}, the value it was "
+                                   f"reverting, so both revisions are broken; repeating it changes nothing. "
+                                   f"No automatic step: a human chooses the next value.")
+            for kind, level in RUNG_LEVEL.items():
+                result.skipped.append(SkippedRung(level, kind, (
+                    f"{note}; rolling it back restores {_get(cause, 'previous')}, the value it was reverting, "
+                    f"so the same pair of broken revisions would alternate" if kind == "roll_back" else
+                    f"{note}; no automatic change until a human chooses the value")))
+            result.plan.actions.append(self._escalate(
+                new_id(), plan_id, f"{note}; both revisions are broken, a human chooses the next value", attribution))
             return result
 
         self._companions = [c for c in companion_fields if c.get("field") != _get(cause, "field")]
@@ -303,6 +328,25 @@ class LadderBuilder:
                 return (f"the previous revision is broken too: {fld}={value} disables the pool, "
                         f"so rolling back would not recover")
         return None
+
+
+def _remediation_caused(cause: Any, attempts: list | tuple) -> Any:
+    """The remediation that set the value the cause is now at, or None.
+
+    Attribution says so with `source: remediation`. Without that mark, a roll_back in the attempts whose
+    target is the cause's object and whose applied value is the cause's current value (and, when the
+    attempt names a field, the same field) is the change that produced the cause. Matched on values, never
+    on an ID, so a regenerated fixture is read the same way."""
+    ref, fld, current = _get(cause, "object_ref"), _get(cause, "field"), _get(cause, "current")
+    match = next((a for a in attempts
+                  if _get(a, "action") == "roll_back" and _get(a, "target") == ref
+                  and current is not None and str(_get(a, "applied_value")) == str(current)
+                  and _get(a, "field") in (None, fld)), None)
+    if match is not None:
+        return match
+    if _get(cause, "source") == "remediation":
+        return {"action": "a remediation", "note": _get(cause, "reason") or None}
+    return None
 
 
 def _metastable(cause: Any, attempts: list | tuple) -> Any:

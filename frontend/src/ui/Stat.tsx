@@ -19,7 +19,7 @@ export interface StatProps {
 const deltaClass = { good: "text-ok", bad: "text-sev1", neutral: "text-text-2" };
 const valueClass = { sev1: "text-sev1", sev2: "text-sev2", ok: "text-ok", info: "text-info", accent: "text-accent" };
 
-/** A figure with its label. Not a KPI card: no border, no icon, no hero number; 20px at most. */
+/** A figure with its label. Not a KPI card: no border, no icon, no hero number; 22px (text-lg) at most. */
 export function Stat({ label, value, unit, delta, deltaTone = "neutral", tone, hint, className }: StatProps) {
   return (
     <div className={cx("min-w-0", className)}>

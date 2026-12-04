@@ -26,7 +26,7 @@ import { Panel, Table, SeverityBadge, StatusBadge, Timestamp, Button } from "../
 | `Table` | `columns` (`numeric` → ডানে + tabular-nums, `sortValue` → sortable, `mono`), `rowKey`, `onRowClick`, `empty`, `maxHeight` (sticky header), `renderExpanded` (row-এর নিচে detail, যেমন guard chain), `selectedKey` |
 | `Panel` | `title`, `description`, `actions`, `flush` (ভেতরে Table হলে), `tone` (ওপরে ৩px রঙের দাগ, শুধু অর্থ থাকলে: refusal/firing হলে sev1, recovered হলে ok, মানুষের কাজ লাগলে accent) |
 | `KeyValue` | `items: {label, value, mono?, hint?}[]`; খালি মান `—` |
-| `Stat` | সংখ্যা (২০px পর্যন্ত): `label`, `value`, `unit`, `delta` + `deltaTone`, `tone` (অবস্থাটাই মূল কথা হলে সংখ্যার রঙ: breach হলে sev1, target-এর ভেতরে হলে ok), `hint`। বড় KPI card নয় |
+| `Stat` | সংখ্যা (২২px পর্যন্ত): `label`, `value`, `unit`, `delta` + `deltaTone`, `tone` (অবস্থাটাই মূল কথা হলে সংখ্যার রঙ: breach হলে sev1, target-এর ভেতরে হলে ok), `hint`। বড় KPI card নয় |
 | `Tabs` | `tabs: {id, label, count?, content}[]`; `syncHash` দিলে `#plan` URL-এ থাকে (পাতায় একটাই top-level tab set-এ দাও) |
 | `Banner` | `tone`: info · warning · danger · degraded (read-only mode, AI down) |
 | `Timeline` | history: `{id, ts, actor, role, type, note, before, after, tone}`; `now` = sim clock |
@@ -34,7 +34,7 @@ import { Panel, Table, SeverityBadge, StatusBadge, Timestamp, Button } from "../
 | `DiffValue` | `200 → 20`; পুরনো মান ধূসর, strike-through নয় |
 | `Timestamp` | পর্দায় BST `03 Dec 02:01:00 BST`, hover-এ UTC + "22 min ago"। **`now`-এ sim clock (`ScenarioRun.sim_now`) দাও**, browser-এর ঘড়ি নয় |
 | `Mono` | ID, commit, field path, query |
-| `Tooltip` | portal-এ render হয়, scroll করা table-এ কাটা পড়ে না |
+| `Tooltip` | portal-এ render হয়, scroll করা table-এ কাটা পড়ে না। `side`: top (default) · bottom, জায়গা না থাকলে উল্টো দিকে যায় · right (icon-only navigation-এর জন্য) |
 | `Dialog`, `ConfirmDialog`, `Drawer` | Esc, focus trap, focus ফেরত। `ConfirmDialog`-এ কারণ লেখা বাধ্যতামূলক (default), `onConfirm(reason)` |
 | `Field`, `Input`, `Textarea`, `Select` | `Field` label/hint/error দেয় আর control-কে id ও aria যুক্ত করে |
 | `Checkbox` | native checkbox আর তার label (accent রঙে): `label`, `onChange(checked)`, `hint`, `mono` (rule id-র জন্য)। নিজে `<input type="checkbox">` লিখবে না |
@@ -51,11 +51,11 @@ Helper: `formatBst`, `formatBstTime`, `formatUtc`, `formatRelative(value, now)`,
 |---|---|
 | রং | `bg`, `surface`, `surface-2`, `surface-3`, `border`, `border-strong`, `overlay`, `text`, `text-2`, `text-3`, `on-accent`, `accent`, `accent-hover`, `accent-soft`, `accent-border`, `sev1`, `sev1-hover`, প্রতিটা অর্থের রঙ তিন মাত্রায়: `sev1/sev2/sev3/ok/info` + `-soft` (tinted পটভূমি) + `-border` (tinted কিনারা) → যেমন `bg-surface`, `text-text-2`, `border-sev1-border` |
 | Navigation rail | `nav-bg`, `nav-surface`, `nav-border`, `nav-text`, `nav-text-strong`, `nav-accent` (গাঢ় tea রঙের বাম rail, শুধু app shell-এর জন্য) |
-| Font size | `text-sm` 12/16 · `text-base` 13/20 · `text-md` 15/22 (section title) · `text-lg` 20/28 (page title) |
+| Font size | `text-sm` 13/18 · `text-base` 14/21 · `text-md` 16/24 (section title) · `text-lg` 22/30 (page title)। Projector-এ পড়ার জন্য এক ধাপ বড় |
 | Font | `font-sans` (IBM Plex Sans) · `font-mono` (IBM Plex Mono) |
 | Radius | `rounded-sm` 4px (input, badge, button) · `rounded-md` 6px (panel, dialog) · `rounded-full` |
 | Shadow | শুধু hairline: `shadow-control` (button), `shadow-panel` (Panel), আর `shadow-dialog`। Glow বা blur নেই |
-| Spacing | Tailwind-এর 4px scale (`p-1` = 4px, `gap-3` = 12px …) |
+| Spacing | Tailwind-এর scale, `rem`-এ মাপা: root 14px, তাই ১ ধাপ = 3.5px (`p-1` = 3.5px, `p-4` = 14px)। Root font বদলালে লেখার সাথে spacing-ও একই অনুপাতে বদলায় |
 
 Tailwind-এর default palette, `rounded-lg/xl/2xl`, `shadow-sm/md/lg`, `text-xs/xl/2xl…` **তৈরিই হয় না**। ব্যবহার করলে কিছু হবে না।
 
