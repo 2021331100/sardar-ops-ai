@@ -45,6 +45,7 @@ import {
   verdictTone,
   type ActionOutcome,
   type ErrorInfo,
+  type HistoryEvent,
   type Plan,
   type PlanAction,
   type ProposeResult,
@@ -56,6 +57,22 @@ import { DiffBlock, SagaPanel, SagaStatusBadge } from "./SagaPanel";
 const PROPOSABLE = ["ATTRIBUTED", "PLANNING"];
 const EXECUTABLE = ["PLANNING", "AWAITING_APPROVAL", "EXECUTING"];
 type Decision = "approve" | "reject" | "escalate";
+
+/** What an event says happened to one step, for the step's "Last change" column. */
+const STEP_EVENT: Record<string, string> = {
+  approval_requested: "Approval asked",
+  approval_granted: "Approved",
+  approval_rejected: "Approval rejected",
+  approval_timed_out: "Approval timed out",
+  action_refused: "Refused",
+  action_executed: "Executed",
+  action_failed: "Failed",
+  action_replayed: "Replayed",
+  saga_step: "Revert PR",
+};
+
+const stepEventLabel = (e: HistoryEvent) =>
+  e.type === "saga_step" && e.payload.step ? `Revert PR: ${String(e.payload.step).replace(/_/g, " ")}` : STEP_EVENT[e.type];
 
 interface LastRun {
   action: PlanAction;
@@ -91,6 +108,16 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
     () => [...(history.data ?? [])].reverse().find((e) => e.type === "incident_escalated"),
     [history.data],
   );
+
+  // The newest event per step (action_id), from the incident history: the server's record, nothing derived here.
+  const lastEvent = useMemo(() => {
+    const out = new Map<string, HistoryEvent>();
+    for (const e of history.data ?? []) {
+      const id = e.payload?.action_id;
+      if (typeof id === "string" && STEP_EVENT[e.type]) out.set(id, e);
+    }
+    return out;
+  }, [history.data]);
 
   const propose = useWrite(
     () => api.post<ProposeResult>(`/incidents/${incidentId}/plans`, { created_by: "operator" }),
@@ -310,6 +337,7 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
                 onRun: run,
                 keyOf: (a) => keys[slot(a)],
                 sagaOf,
+                lastEventOf: (a) => lastEvent.get(a.id),
               })}
               renderExpanded={(a) => (
                 <StepDetail
@@ -422,6 +450,7 @@ interface ColumnArgs {
   onRun: (a: PlanAction, dryRun: boolean) => void;
   keyOf: (a: PlanAction) => string | undefined;
   sagaOf: (a: PlanAction) => Saga | undefined;
+  lastEventOf: (a: PlanAction) => HistoryEvent | undefined;
 }
 
 /** The execute button's words for a step, given its saga (a revert PR is opened, then merged). */
@@ -519,6 +548,20 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
         ) : (
           <ApprovalBadge state={a.approval_state} />
         ),
+    },
+    {
+      id: "when",
+      header: "Last change",
+      sortValue: (a) => c.lastEventOf(a)?.ts ?? c.plan.created_at,
+      cell: (a) => {
+        const last = c.lastEventOf(a);
+        return (
+          <div className="flex flex-col items-start gap-0.5">
+            <span className="text-sm whitespace-nowrap text-text-2">{last ? stepEventLabel(last) : "Planned"}</span>
+            <Timestamp value={last?.ts ?? c.plan.created_at} />
+          </div>
+        );
+      },
     },
     {
       id: "do",

@@ -268,6 +268,26 @@ def test_kill_switch_and_autonomy_controls(env):
     assert r.json()["remediation_mode"] in ("simulated", "git_pr"), "adapters.yaml ports.remediation, read live"
 
 
+def test_a_manager_can_stop_the_agent_but_not_free_it(env):
+    client, services = env
+    manager = {"X-Role": "manager", "X-Actor": "manager-demo"}
+    inc = open_attributed(services, "F")
+    r = client.put("/api/controls/autonomy", headers=manager,
+                   json={"level": "L0", "reason": "agent must not act here", "incident_id": inc})
+    assert r.status_code == 200, r.text
+    assert r.json()["incident_levels"][inc] == "L0"
+    change = events(client, inc, "autonomy_changed")[-1]
+    assert change["role"] == "manager" and change["payload"]["reason"] == "agent must not act here"
+    r = client.put("/api/controls/autonomy", headers=manager,
+                   json={"level": "L3", "reason": "hurry", "incident_id": inc})
+    assert r.status_code == 403 and "raising autonomy" in r.text
+    r = client.post("/api/controls/kill-switch", headers=manager, json={"on": True, "reason": "stop"})
+    assert r.status_code == 200 and r.json()["kill_switch"] is True
+    r = client.post("/api/controls/kill-switch", headers=manager, json={"on": False, "reason": "resume"})
+    assert r.status_code == 403
+    client.post("/api/controls/kill-switch", headers=SRE, json={"on": False, "reason": "cleared"})
+
+
 def test_kill_switch_stops_the_next_step(env):
     client, services = env
     inc = open_attributed(services, "F")

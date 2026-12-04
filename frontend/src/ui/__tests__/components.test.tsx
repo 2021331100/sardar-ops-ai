@@ -8,6 +8,7 @@ import {
   Checkbox,
   ConfirmDialog,
   GuardBadge,
+  ROW_FLASH_MS,
   SeverityBadge,
   StatusBadge,
   Table,
@@ -164,6 +165,25 @@ describe("Table", () => {
   it("renders the given empty state", () => {
     render(<Table columns={columns} rows={[]} rowKey={(r) => r.id} empty="No incidents for this run." />);
     expect(screen.getByText("No incidents for this run.")).toBeTruthy();
+  });
+
+  it("scrolls the flashed row into view and highlights it for ROW_FLASH_MS, again on each new key", () => {
+    vi.useFakeTimers();
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const rowOf = (id: string) => screen.getByText(id).closest("tr")!;
+    const { rerender } = render(<Table columns={columns} rows={rows} rowKey={(r) => r.id} flashKey="a" />);
+    expect(rowOf("a").classList.contains("row-flash")).toBe(true);
+    expect(rowOf("c").classList.contains("row-flash")).toBe(false);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(ROW_FLASH_MS - 1));
+    expect(rowOf("a").classList.contains("row-flash")).toBe(true);
+    act(() => vi.advanceTimersByTime(1));
+    expect(rowOf("a").classList.contains("row-flash")).toBe(false);
+    rerender(<Table columns={columns} rows={rows} rowKey={(r) => r.id} flashKey="c" />);
+    expect(rowOf("c").classList.contains("row-flash")).toBe(true);
+    expect(scroll).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
   });
 });
 
