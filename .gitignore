@@ -1,0 +1,41 @@
+# Organizer pack (read-only, has its own .git) — fixtures are copied by `make setup`
+pset_final/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+*.log
+
+# Local data
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+var/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local Claude Code settings
+.claude/settings.local.json
