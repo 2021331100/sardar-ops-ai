@@ -17,7 +17,8 @@ from sardar.domain.agent.guardrails import AgentBudget
 from sardar.domain.agent.loop import run_agent
 from sardar.domain.agent.tools import build_read_tools
 from sardar.domain.attribution.classify import expected_metrics
-from sardar.domain.attribution.enrich import enrich
+from sardar.domain.attribution.enrich import _produced_by, enrich
+from sardar.domain.attribution.model_reading import check_owner, read_logs
 from sardar.domain.attribution.rank import ATTRIBUTED
 from sardar.domain.attribution.scope import Scope, scope_from
 from sardar.domain.attribution.service import REQUEST_COUNTER, AttributionInputs, attribute
@@ -162,6 +163,19 @@ class AttributeStage:
             ctx.attribution = dataclasses.replace(ctx.attribution, unknowns=[*ctx.attribution.unknowns, note])
         return events
 
+    def _model_readings(self, att, inputs: AttributionInputs, outcome, served: set[str]):
+        """The log lines no rule can read, then a second reading of the owner (statement section 7)."""
+        exists = served.__contains__
+        cited = {e.id for c in att.candidates for e in c.evidence} | {e.id for r in att.ruled_out for e in r.evidence}
+        flagged = {ref.id for ref, _ in outcome.injection}
+        logs = read_logs(att, inputs.logs, self.reasoning, exists, skip=cited | flagged,
+                         limit=int(self.config.get("model_log_lines", 3)), query=inputs.queries.get("log"))
+        att, events, models = logs.attribution, list(logs.events), list(logs.models)
+        if self.config.get("second_reader", True):
+            owner = check_owner(att, inputs.spans, outcome.bundle, outcome.profile.callee(), self.reasoning, exists)
+            att, events, models = owner.attribution, events + owner.events, models + owner.models
+        return att, events, models
+
     def run(self, ctx: PipelineContext) -> StageResult:
         run = ctx.run
         start, end = run.window_start, run.window_end
@@ -197,8 +211,13 @@ class AttributeStage:
         guardrail_events: list[dict] = []
         served = {r.id for r in [*inputs.spans, *inputs.logs, *inputs.changes, *inputs.metrics]}
         if self.reasoning is not None:
+            att, events_read, read_by = self._model_readings(att, inputs, outcome, served)
+            guardrail_events += events_read
             cause_change = next((c for c in changes if att.cause and c.id == att.cause.change_event_id), None)
-            att, guardrail_events = enrich(att, self.reasoning, served.__contains__, cause_change)
+            att, enrich_events = enrich(att, self.reasoning, served.__contains__, cause_change)
+            guardrail_events += enrich_events
+            if read_by and att.produced_by == "rules":
+                att = dataclasses.replace(att, produced_by=_produced_by(read_by[0]))
         learned: list[Applied] = []
         if self.learned_rules is not None:
             service = ctx.incident.service if ctx.incident is not None else None

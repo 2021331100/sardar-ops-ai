@@ -54,6 +54,9 @@ attribution:
   failure_window_points: 60        # minutes of 1-minute counters read for the failure profile
   require_evidence_kinds: [metric, log, span]
   min_ruled_out: 1
+  # statement section 7: the model reads what the rules cannot (model_reading.py)
+  model_log_lines: 3                # failing log lines no rule can read, sent to classify_log per incident
+  second_reader: true               # the model re-reads the owner from the dependency graph; a disagreement goes to a human
 
 # Labelled cases for calibration (R14). Labels only measure the attribution; they never feed it.
 # expect: attribute (a cause should be named) | abstain (evidence is insufficient or a human must choose).

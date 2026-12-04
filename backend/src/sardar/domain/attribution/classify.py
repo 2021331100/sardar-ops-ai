@@ -102,13 +102,15 @@ def classify(status: int | str | None, response_flags: str | None, reporter: str
     return FailureClass(UNKNOWN, flags[0] if flags else None, rep, "no rule matches this response", ())
 
 
-# Text of Envoy's default access-log / proxy-library messages -> flag.
+# Text of Envoy's default access-log / proxy-library messages -> flag. Only wording with one meaning is
+# here. "connection termination" is not: it can be the mesh's circuit breaker closing the connection or the
+# upstream crashing (statement section 7), so it is left to the model reader (``model_reading.read_logs``).
+# The structured UC response flag is still mapped by the flag table above.
 _TEXT_RULES: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"reset reason:\s*overflow|pending.*overflow|upstream_cx_overflow", re.IGNORECASE), "UO"),
     (re.compile(r"no healthy upstream", re.IGNORECASE), "UH"),
     (re.compile(r"upstream request timeout|deadline exceeded", re.IGNORECASE), "UT"),
     (re.compile(r"local_rate_limited|x-envoy-ratelimited|rate limited", re.IGNORECASE), "RL"),
-    (re.compile(r"connection termination|reset reason:\s*connection", re.IGNORECASE), "UC"),
     (re.compile(r"retry.*(overflow|exhausted)|max retries", re.IGNORECASE), "URX"),
 ]
 

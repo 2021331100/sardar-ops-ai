@@ -164,6 +164,12 @@ class FakeModel:
         ids = payload.get("evidence_ids", [])[:2] + (["LOG-INVENTED-1"] if self.invent_id else [])
         if task == "assess_intent":
             out = {"intent": "mistake", "reason": "limit lowered with no change record", "evidence": ids}
+        elif task == "classify_log":
+            out = {"failure_mode": "unknown", "reason": "not enough in the line", "evidence": ids}
+        elif task == "attribute":  # the second reading of the owner: agrees with the dominant failing edge
+            top = payload["graph"][0]
+            out = {"verdict": "attributed", "change_event_id": payload["change_event_id"], "caller": top["caller"],
+                   "callee": top["callee"], "uninvolved": [], "unknowns": [], "evidence": ids}
         else:
             out = {"narrative": "Model narrative.", "unknowns": [], "evidence": ids}
         return ReasoningResult(json.dumps(out), out, "claude-sonnet-5-5", 100, 20, None)
@@ -175,7 +181,9 @@ def test_model_adds_intent_and_narrative_but_not_the_verdict(load_fixture, case_
     att, _, command, _ = run_stage(data, reasoning=FakeModel())
     assert att.produced_by == "llm"
     assert att.narrative == "Model narrative." and att.intent == "mistake"
-    assert (att.verdict, att.cause) == (plain.verdict, plain.cause)
+    assert (att.verdict, att.cause.change_event_id) == (plain.verdict, plain.cause.change_event_id)
+    # the only addition to the cause is the model's agreeing second reading of the owner
+    assert [e for e in att.cause.evidence if e not in plain.cause.evidence][0].note.startswith("model agrees")
     assert EventType.GUARDRAIL_TRIGGERED not in [t for t, _ in command.recorded]
 
 
@@ -197,7 +205,8 @@ def test_fault_adapter_never_changes_the_attribution(load_fixture, case_A, pset_
     fault = FaultReasoning(pset_dir / "fixtures" / "agentic" / "llm-faults.json")
     att, _, command, _ = run_stage(data, reasoning=fault)
     assert (att.verdict, att.cause, att.narrative) == (plain.verdict, plain.cause, plain.narrative)
-    assert [t for t, _ in command.recorded].count(EventType.GUARDRAIL_TRIGGERED) == 2
+    # every model answer is rejected: intent, the owner's second reading, and the narrative
+    assert [t for t, _ in command.recorded].count(EventType.GUARDRAIL_TRIGGERED) == 3
 
 
 def test_rules_reasoning_keeps_rules_label(load_fixture, case_A):
