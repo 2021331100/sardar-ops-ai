@@ -38,7 +38,25 @@ def attribution_ports(services: Any) -> dict[str, Any]:
         "metrics": metrics_cls(services.store) if metrics_cls is not None else None,
         "config": agent_cfg.get("attribution", {}),
         "reasoning": make_reasoning(choice, agent_cfg.get("reasoning", {}), REPO_ROOT),
+        "clock": services.clock,
+        "budget": agent_cfg.get("budgets", {}),
+        "allowed_tools": allowed_agent_tools(agent_cfg),
+        "stop_reason": lambda incident_id: takeover_reason(services.store, incident_id),
     }
+
+
+def allowed_agent_tools(agent_cfg: dict) -> list[str]:
+    """Read and propose tools from config/agent.yaml. Write tools are never offered to the agent."""
+    tools = agent_cfg.get("tools", {}) or {}
+    return [*tools.get("read", []), *tools.get("propose", [])]
+
+
+def takeover_reason(store: Any, incident_id: str) -> str | None:
+    """A human took over if the history holds a takeover step (POST /incidents/{id}/agent/takeover)."""
+    for event in reversed(store.history(incident_id)):
+        if event.type == "agent_step" and event.payload.get("stage") == "takeover":
+            return f"taken over by {event.actor}"
+    return None
 
 
 def correlation_ports(services: Any) -> dict[str, Any]:

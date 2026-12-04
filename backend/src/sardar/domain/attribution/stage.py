@@ -8,9 +8,14 @@ moves the incident to ATTRIBUTED or NEEDS_REVIEW from ``ctx.attribution.verdict`
 
 from __future__ import annotations
 
+import dataclasses
 import importlib
 from datetime import timedelta
+from typing import Callable  # noqa: UP035  (CONTRACTS §1 allow-list has typing, not collections.abc)
 
+from sardar.domain.agent.guardrails import AgentBudget
+from sardar.domain.agent.loop import run_agent
+from sardar.domain.agent.tools import build_read_tools
 from sardar.domain.attribution.classify import expected_metrics
 from sardar.domain.attribution.enrich import enrich
 from sardar.domain.attribution.rank import ATTRIBUTED
@@ -18,7 +23,7 @@ from sardar.domain.attribution.service import REQUEST_COUNTER, AttributionInputs
 from sardar.domain.codec import to_jsonable
 from sardar.domain.events import DomainEvent, EventType
 from sardar.domain.pipeline import stage_event
-from sardar.domain.ports import ChangeEventSource, LogQuery, MetricsQuery, Reasoning, TraceQuery
+from sardar.domain.ports import ChangeEventSource, Clock, LogQuery, MetricsQuery, Reasoning, TraceQuery
 from sardar.domain.types import MetricSample, PipelineContext, StageResult
 
 ACTOR = "sardar-attribution"
@@ -38,6 +43,11 @@ class AttributeStage:
         metrics: MetricsQuery | None = None,
         config: dict | None = None,
         reasoning: Reasoning | None = None,
+        clock: Clock | None = None,
+        budget: dict | None = None,
+        allowed_tools: list[str] | None = None,
+        stop_reason: Callable[[str], str | None] | None = None,
+        autonomy: Callable[[str], str] | None = None,
     ) -> None:
         self.logs = logs
         self.traces = traces
@@ -45,6 +55,11 @@ class AttributeStage:
         self.metrics = metrics
         self.config = config or {}
         self.reasoning = reasoning
+        self.clock = clock
+        self.budget = budget
+        self.allowed_tools = allowed_tools
+        self.stop_reason = stop_reason or (lambda _incident_id: None)
+        self.autonomy = autonomy
 
     @classmethod
     def from_services(cls, services) -> AttributeStage:
@@ -60,6 +75,55 @@ class AttributeStage:
 
     def _event(self, type_: str, payload: dict) -> DomainEvent:
         return stage_event(type_, payload, actor=ACTOR, role=ROLE)
+
+    def _agent_enabled(self) -> bool:
+        return (
+            self.reasoning is not None
+            and self.clock is not None
+            and self.budget is not None
+            and bool(self.allowed_tools)
+            and bool(self.config.get("run_agent", True))
+        )
+
+    def _run_agent(self, ctx: PipelineContext, att, lookback, outcome) -> list[DomainEvent]:
+        """Let the agent investigate with read tools; it may propose, never decide (R15)."""
+        run, incident = ctx.run, ctx.incident
+        tools = build_read_tools(
+            run.id,
+            run.window_start,
+            run.window_end,
+            lookback,
+            self.logs,
+            self.traces,
+            self.changes,
+            self.metrics,
+        )
+        served = {e.id for c in att.candidates for e in c.evidence} | {
+            e.id for r in att.ruled_out for e in r.evidence
+        }
+        level = (lambda: self.autonomy(incident.id)) if self.autonomy else (lambda: incident.autonomy.value)
+        result = run_agent(
+            incident_id=incident.id,
+            goal="Check the ranked attribution against the evidence and propose it, or ask the operator.",
+            context={"attribution": to_jsonable(att), "service": incident.service},
+            reasoning=self.reasoning,
+            read_tools=tools,
+            allowed_tools=list(self.allowed_tools or []),
+            budget=AgentBudget.from_config(self.budget or {}),
+            clock=self.clock,
+            known_ids=served,
+            flagged_ids={ref.id for ref, _ in outcome.injection},
+            should_stop=lambda: self.stop_reason(incident.id),
+            autonomy=level,
+        )
+        events = [self._event(EventType.AGENT_STEP, to_jsonable(s)) for s in result.steps]
+        events += [self._event(EventType.GUARDRAIL_TRIGGERED, g) for g in result.guardrail_events]
+        if result.proposal is None:  # escalated, asked the operator, or a human took over
+            note = f"agent stopped: {result.stopped}" + (
+                f"; asks: {result.question}" if result.question else ""
+            )
+            ctx.attribution = dataclasses.replace(ctx.attribution, unknowns=[*ctx.attribution.unknowns, note])
+        return events
 
     def run(self, ctx: PipelineContext) -> StageResult:
         run = ctx.run
@@ -100,6 +164,9 @@ class AttributeStage:
             self._event(EventType.INJECTION_FLAGGED, {"evidence": to_jsonable(ref), "matched": patterns})
             for ref, patterns in outcome.injection
         ]
+        if ctx.incident is not None and self._agent_enabled():
+            events += self._run_agent(ctx, att, lookback, outcome)
+            att = ctx.attribution  # may carry the agent's stop note
         verdict_event = EventType.CAUSE_ATTRIBUTED if att.verdict == ATTRIBUTED else EventType.CAUSE_DECLINED
         events.append(
             self._event(
