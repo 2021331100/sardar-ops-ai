@@ -68,6 +68,16 @@ TASK_SCHEMAS: dict[str, dict] = {
             "injection_suspected": {"type": "boolean"},
         },
     },
+    "plan_step": {
+        "type": "object",
+        "required": ["tool", "args", "reasoning"],
+        "properties": {
+            "tool": {"type": "string", "minLength": 1},
+            "args": {"type": "object"},
+            "reasoning": {"type": "string", "minLength": 1},
+            "evidence": _EVIDENCE,
+        },
+    },
     "narrate": {
         "type": "object",
         "required": ["narrative", "unknowns", "evidence"],
@@ -90,6 +100,10 @@ _INSTRUCTIONS = {
     "attribute": ("Given the ranked candidates produced by rules and the correlation bundle, say whether "
                   "the top candidate is supported, which owner is affected, and what is still unknown. "
                   "Services with similar names are different entities unless their labels match exactly."),
+    "plan_step": ("You are investigating one incident step by step. Choose exactly one tool from 'tools' and "
+                  "its args. Read tools return evidence; call propose_attribution or propose_plan when the "
+                  "evidence is enough, or ask_operator with one question when it is not. Use 'history' to "
+                  "avoid repeating a call. You cannot run write actions yourself."),
     "narrate": ("Write 3-5 plain sentences for the on-call engineer: what is failing, the cause and the "
                 "evidence for it, and what is still unknown."),
 }

@@ -64,11 +64,53 @@ def _narrate(p: dict) -> dict:
     return {"narrative": text, "unknowns": list(p.get("unknowns", [])), "evidence": _ids(p)}
 
 
+def _plan_step(p: dict) -> dict:
+    """Fixed investigation order: changes, then logs, then propose the rules attribution."""
+    tools = list(p.get("tools", []))
+    done = {h.get("tool") for h in p.get("history", []) if "rejected" not in h}
+    for tool in ("list_changes", "query_logs"):
+        if tool in tools and tool not in done:
+            return {
+                "tool": tool,
+                "args": {},
+                "reasoning": f"rules: read {tool.split('_', 1)[1]} for the run",
+                "evidence": [],
+            }
+    att = (p.get("context") or {}).get("attribution") or {}
+    cause = att.get("cause") or {}
+    known = set(p.get("evidence_ids", []))
+    cited = [e["id"] for e in cause.get("evidence", []) if e.get("id") in known]
+    if "propose_attribution" in tools:
+        return {
+            "tool": "propose_attribution",
+            "args": {
+                "verdict": att.get("verdict", "declined"),
+                "change_event_id": cause.get("change_event_id"),
+            },
+            "reasoning": "rules: the ranked attribution is supported by the evidence read",
+            "evidence": cited,
+        }
+    if "ask_operator" in tools:
+        return {
+            "tool": "ask_operator",
+            "args": {"question": "Autonomy allows observation only. Review the evidence?"},
+            "reasoning": "rules: nothing more can be read; a human decides",
+            "evidence": [],
+        }
+    return {
+        "tool": tools[0] if tools else "list_changes",
+        "args": {},
+        "reasoning": "rules: observe only",
+        "evidence": [],
+    }
+
+
 _TASKS = {
     "classify_log": _classify_log,
     "assess_intent": _assess_intent,
     "attribute": _attribute,
     "narrate": _narrate,
+    "plan_step": _plan_step,
 }
 
 
