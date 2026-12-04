@@ -18,9 +18,9 @@ ALTER TABLE alerts ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '{}';
 
 CREATE INDEX IF NOT EXISTS idx_events_type_ts ON events(type, ts);
 
--- spans: finished OpenTelemetry spans of every process (API instances and worker), pruned like api_requests.
+-- platform_spans: finished OpenTelemetry spans of every process (API instances and worker), pruned like api_requests.
 -- The OTLP exporter is used too when a collector is configured; this table is what /platform shows.
-CREATE TABLE IF NOT EXISTS spans (
+CREATE TABLE IF NOT EXISTS platform_spans (
     ts          TEXT NOT NULL,
     trace_id    TEXT NOT NULL,
     span_id     TEXT NOT NULL,
@@ -31,5 +31,5 @@ CREATE TABLE IF NOT EXISTS spans (
     process     TEXT NOT NULL,
     attrs_json  TEXT NOT NULL DEFAULT '{}'
 );
-CREATE INDEX IF NOT EXISTS idx_spans_ts ON spans(ts);
-CREATE INDEX IF NOT EXISTS idx_spans_trace ON spans(trace_id);
+CREATE INDEX IF NOT EXISTS idx_platform_spans_ts ON platform_spans(ts);
+CREATE INDEX IF NOT EXISTS idx_platform_spans_trace ON platform_spans(trace_id);
