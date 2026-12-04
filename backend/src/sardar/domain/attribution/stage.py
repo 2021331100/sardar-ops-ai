@@ -52,6 +52,7 @@ class AttributeStage:
         learned_rules: Callable[[], list[LearnedRule]] | None = None,
         allowed_actions: list[str] | None = None,
         prior_proposals: Callable[[str], list[str]] | None = None,
+        learned_rule_problems: Callable[[], list[str]] | None = None,
     ) -> None:
         self.logs = logs
         self.traces = traces
@@ -67,6 +68,7 @@ class AttributeStage:
         self.learned_rules = learned_rules
         self.allowed_actions = allowed_actions
         self.prior_proposals = prior_proposals or (lambda _incident_id: [])
+        self.learned_rule_problems = learned_rule_problems or (lambda: [])
 
     @classmethod
     def from_services(cls, services) -> AttributeStage:
@@ -170,6 +172,13 @@ class AttributeStage:
         if self.learned_rules is not None:
             service = ctx.incident.service if ctx.incident is not None else None
             att, learned = apply_learning(att, self.learned_rules(), {c.id: c for c in changes}, service)
+            notes = self.learned_rule_problems()
+            if notes:
+                att = dataclasses.replace(att, unknowns=[*att.unknowns, *notes])
+        # a live backend that cut its answer at a limit says so: the evidence read is partial
+        cut = [n for n in (getattr(self.logs, "limit_note", None), getattr(self.traces, "limit_note", None)) if n]
+        if cut:
+            att = dataclasses.replace(att, unknowns=[*att.unknowns, *cut])
         ctx.attribution = att
 
         events = [self._event(EventType.GUARDRAIL_TRIGGERED, p) for p in guardrail_events]

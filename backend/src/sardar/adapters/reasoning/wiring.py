@@ -8,6 +8,7 @@ the domain, and the choice of adapters (SQLite evidence store, reasoning adapter
 from __future__ import annotations
 
 import importlib
+import os
 from typing import Any
 
 from sardar.adapters.logs.evidence import EvidenceRepo
@@ -48,9 +49,22 @@ def attribution_ports(services: Any) -> dict[str, Any]:
         "stop_reason": lambda incident_id: takeover_reason(services.store, incident_id),
         "autonomy": lambda incident_id: _autonomy(services, incident_id),
         "learned_rules": LearningStore(services.store.db_path).rules,
+        "learned_rule_problems": LearningStore(services.store.db_path).rule_problems,
         "allowed_actions": allowed_plan_actions(agent_cfg),
         "prior_proposals": lambda incident_id: prior_proposals(services.store, incident_id),
     }
+
+
+_HTTP_CLIENTS: dict[str, Any] = {}
+
+
+def _http_client(base_url: str) -> Any:
+    """One pooled HTTP client per backend for the process; adapters are cheap and made per call."""
+    import httpx
+
+    if base_url not in _HTTP_CLIENTS:
+        _HTTP_CLIENTS[base_url] = httpx.Client(timeout=10.0)
+    return _HTTP_CLIENTS[base_url]
 
 
 def live_evidence(repo: EvidenceRepo) -> tuple[Any, Any]:
@@ -58,13 +72,17 @@ def live_evidence(repo: EvidenceRepo) -> tuple[Any, Any]:
     ports = load_yaml("adapters").get("ports", {}) or {}
     logs, traces = repo.logs, repo.traces
     if ports.get("logs") == "loki":
+        from sardar.adapters.logs.loki import DEFAULT_URL as LOKI_URL
         from sardar.adapters.logs.loki import LokiLogQuery
 
-        logs = LokiLogQuery(fallback=repo.logs)
+        url = os.environ.get("LOKI_URL") or LOKI_URL
+        logs = LokiLogQuery(url, fallback=repo.logs, client=_http_client(url))
     if ports.get("traces") == "tempo":
+        from sardar.adapters.traces.tempo import DEFAULT_URL as TEMPO_URL
         from sardar.adapters.traces.tempo import TempoTraceQuery
 
-        traces = TempoTraceQuery(fallback=repo.traces)
+        url = os.environ.get("TEMPO_URL") or TEMPO_URL
+        traces = TempoTraceQuery(url, fallback=repo.traces, client=_http_client(url))
     return logs, traces
 
 
