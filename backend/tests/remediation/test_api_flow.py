@@ -256,6 +256,7 @@ def test_kill_switch_and_autonomy_controls(env):
     r = client.put("/api/controls/autonomy", headers=SRE, json={"level": "L2", "reason": "drill"})
     assert r.json()["level"] == "L2" and r.json()["history"][0]["to"] == "L2"
     assert set(r.json()["roles"]["approvers"]) == {"platform", "sre"}, "from safety.yaml, for the UI"
+    assert r.json()["remediation_mode"] in ("simulated", "git_pr"), "adapters.yaml ports.remediation, read live"
 
 
 def test_kill_switch_stops_the_next_step(env):

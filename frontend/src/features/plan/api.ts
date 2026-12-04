@@ -253,6 +253,8 @@ export interface ControlsView {
   };
   roles: { approvers: string[]; autonomy: string[] };
   agent_budgets: Record<string, number>;
+  /** adapters.yaml ports.remediation: roll back in the cluster, or go through a revert PR (R11). */
+  remediation_mode: "simulated" | "git_pr" | string;
 }
 
 export const keys = {
