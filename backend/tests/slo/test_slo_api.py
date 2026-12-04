@@ -37,7 +37,8 @@ def replay(client, scenario, **body):
 def observe(run_id):
     obs = observe_store()
     ctx = PipelineContext(run=obs.scenario_run(obs.get_run(run_id)), incident=None, anomaly=None)
-    Pipeline(build_observe_stages(obs, deps.incident_command())).run(ctx)
+    cmd = deps.incident_command()
+    Pipeline(build_observe_stages(obs, cmd), cmd).run(ctx)
     return ctx
 
 

@@ -11,6 +11,7 @@
 | SSH | `ssh root@82.112.237.249` (key দিয়ে; key Milon-এর কাছে) |
 | DNS | Hostinger → `acllubricants.com` → A record `mucse` → `82.112.237.249` |
 | SSL | Let's Encrypt (certbot `--nginx`), auto-renew; মেয়াদ 2027-03-04 |
+| Login | Basic-auth, user `sardar`; password Milon-এর কাছে (repo-তে নয়)। `/healthz` খোলা |
 
 ## আমাদের জিনিস (শুধু এগুলোই ধরবে)
 | জিনিস | Path / নাম | Repo-তে copy |
@@ -23,6 +24,7 @@
 | nginx (IP:8220) | `/etc/nginx/sites-available/sardar-ops-ai` (upstream `sardar_api`) | `deploy/vps/nginx-sardar-ops-ai.conf` |
 | nginx (domain) | `/etc/nginx/sites-available/sardar-ops-ai-domain` | `deploy/vps/nginx-sardar-ops-ai-domain.conf` |
 | Firewall | `ufw allow 8220/tcp` (comment `sardar-ops-ai`) | — |
+| Basic-auth | `/etc/nginx/sardar-ops-ai.htpasswd` (দুই site-ই এটা ব্যবহার করে) | — |
 
 Media বা upload storage নেই; সব persistent state ওই একটা SQLite ফাইলে।
 
@@ -43,6 +45,9 @@ Script যা করে: `git archive` (শুধু committed কোড, uncomm
 
 ## অপারেশন
 ```bash
+# password বদলানো (htpasswd tool নেই, openssl ব্যবহার করো)
+printf 'sardar:%s
+' "$(openssl passwd -apr1 'NEW_PASSWORD')" > /etc/nginx/sardar-ops-ai.htpasswd && nginx -t && systemctl reload nginx
 systemctl status sardar-api@8001 sardar-api@8002 sardar-worker
 journalctl -u sardar-api@8001 -f            # log
 journalctl -u sardar-worker -f
@@ -53,5 +58,5 @@ systemctl start sardar-api@8001
 
 ## বাকি কাজ
 - [ ] `.env`-এ আসল `ANTHROPIC_API_KEY` বসানো (এখন `reasoning: rules` fallback চলছে)
-- [ ] Basic-auth বা অন্য access control (এখন যে কেউ খুলে approve/execute চাপতে পারে)
+- [x] Basic-auth (user `sardar`)
 - [ ] R7 OTel/Prometheus stack VPS-এ লাগলে: docker compose শুধু `127.0.0.1` port-এ bind করে, অন্য container-এর সাথে port মিলিয়ে নিয়ে

@@ -30,7 +30,7 @@ def env(tmp_path, monkeypatch):
 def _run(observe, incidents, run_id):
     run = observe.scenario_run(observe.get_run(run_id))
     ctx = PipelineContext(run=run, incident=None, anomaly=None)
-    outcome = Pipeline(build_observe_stages(observe, incidents)).run(ctx)
+    outcome = Pipeline(build_observe_stages(observe, incidents), incidents).run(ctx)
     return ctx, outcome
 
 

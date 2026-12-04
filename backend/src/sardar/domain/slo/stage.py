@@ -94,6 +94,10 @@ def _long_severity(a: dict[str, Any]) -> tuple[str, str]:
         return Severity.SEV_3.value, f"{d['message']}; the indicator is not treated as healthy"
     what = f"{d['sli_id']} burn {d['short_burn']:.1f}x over {d['short_window']}, {d['long_burn']:.1f}x over " \
            f"{d['long_window']}: tier {d['tier']} threshold {d['threshold']:g}x crossed"
+    if d.get("scope") == "internal":
+        note = f" (assumption: {d['assumption']})" if d.get("assumption") else ""
+        where = f"internal dependency {d['group']}" if d.get("group") else "internal dependency"
+        return Severity.SEV_2.value, f"{where}: {what}; the user-visible indicator is a separate check{note}"
     if d.get("group"):
         return Severity.SEV_2.value, f"{what} for {d['group']} only; the aggregate is a separate indicator"
     return Severity.SEV_1.value, what
@@ -110,8 +114,34 @@ def observe_long(source: ObserveSource, run_id: str, at: datetime, cfg: ObserveC
         kind = "latency" if spec.kind == "latency" else "merchant" if spec.group_by == "merchant" else "availability"
         service = spec.match.get("destination_service", edge)
         results = LongEvaluator(series, timeline, spec, cfg.slo.ladder).at()
-        found.extend(detect_long(results, run_id, service, kind, at).anomalies)
+        for a in detect_long(results, run_id, service, kind, at).anomalies:
+            a["detail"].update({"scope": spec.scope, "assumption": spec.assumption})
+            found.append(a)
     return sorted(found, key=lambda a: (_LONG_PRIORITY.get(a["kind"], 9), a["signature"]))
+
+
+class _NoTelemetry:
+    """Source used when the run catalog offers none: every run reads as not ingested."""
+
+    def run_facts(self, run_id: str) -> None:
+        return None
+
+    def requests(self, run_id: str, start: datetime, end: datetime, service: str | None = None) -> list:
+        return []
+
+    def all_samples(self, run_id: str) -> list:
+        return []
+
+    def counters(self, run_id: str) -> None:
+        return None
+
+
+def _no_config() -> ObserveConfig:
+    raise ValueError("no SLO configuration source: the run catalog does not provide observe_config")
+
+
+def _source_of(services: Any) -> ObserveSource:
+    return getattr(services.run_catalog, "observe_source", None) or _NoTelemetry()
 
 
 class CollectStage:
@@ -119,6 +149,11 @@ class CollectStage:
 
     def __init__(self, source: ObserveSource) -> None:
         self.source = source
+
+    @classmethod
+    def from_services(cls, services: Any) -> CollectStage:
+        """Built by the pipeline runner (CONTRACTS: Pipeline runner); the run catalog supplies the source."""
+        return cls(_source_of(services))
 
     def run(self, ctx: PipelineContext) -> StageResult:
         facts = self.source.run_facts(ctx.run.id)
@@ -139,6 +174,11 @@ class ObserveStage:
         self.config = config
         self.incidents = incidents
         self.actor = actor
+
+    @classmethod
+    def from_services(cls, services: Any) -> ObserveStage:
+        config = getattr(services.run_catalog, "observe_config", None) or _no_config
+        return cls(_source_of(services), config, services.command)
 
     def _open(self, anomaly: Anomaly, indicator: dict[str, Any] | None,
               severity: tuple[str, str], impact: Impact | None):

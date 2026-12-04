@@ -65,7 +65,8 @@ def replay_and_observe(client: TestClient, scenario: str, reading: str = "correc
     assert client.get("/api/incidents").json() == [], "loading a fixture must not open an incident"
     obs = observe_store()
     ctx = PipelineContext(run=obs.scenario_run(obs.get_run(run_id)), incident=None, anomaly=None)
-    outcome = Pipeline(build_observe_stages(obs, deps.incident_command())).run(ctx)
+    cmd = deps.incident_command()
+    outcome = Pipeline(build_observe_stages(obs, cmd), cmd).run(ctx)
     return run_id, ctx, outcome
 
 
