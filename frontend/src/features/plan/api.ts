@@ -208,7 +208,10 @@ export interface IncidentDoc {
   autonomy: string;
   plan_ids: string[];
   verification: VerificationDoc | null;
+  /** Bad requests charged to the error budget (a count, not a ratio). */
   budget_consumed: number | null;
+  /** The SLO report the incident carries; budget_total is the period's allowed bad requests. */
+  sli?: { budget_total?: number } | null;
   closed_at: string | null;
 }
 
@@ -374,3 +377,4 @@ export function overallVerdict(gate: GateDecision[]): Verdict | null {
 export const HUMAN_ROLES = ["sre", "platform", "service_owner", "manager"];
 
 export const pct = (v: number, digits = 3) => `${(v * 100).toFixed(digits)}%`;
+export const int = (v: number) => Math.round(v).toLocaleString("en-US");

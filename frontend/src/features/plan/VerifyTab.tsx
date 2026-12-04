@@ -24,6 +24,7 @@ import {
 import {
   HUMAN_ROLES,
   errorInfo,
+  int,
   pct,
   useHistory,
   useIncident,
@@ -92,7 +93,7 @@ export default function VerifyTab({ incidentId }: { incidentId: string }) {
             </>
           )}
           {typeof resolved?.payload?.budget_consumed === "number" && (
-            <> · error budget consumed {pct(resolved.payload.budget_consumed, 1)}</>
+            <> · {budgetSpent(resolved.payload.budget_consumed, inc.sli?.budget_total)}</>
           )}
         </Banner>
       )}
@@ -331,4 +332,10 @@ function EvidenceBundle({ event, incidentId }: { event: HistoryEvent; incidentId
       </div>
     </Panel>
   );
+}
+
+/** budget_consumed is a count of bad requests: "4,260 bad requests charged to the error budget (1.6% of 259,200)". */
+function budgetSpent(consumed: number, total?: number): string {
+  const share = total ? ` (${pct(consumed / total, 1)} of ${int(total)})` : "";
+  return `${int(consumed)} bad requests charged to the error budget${share}`;
 }
