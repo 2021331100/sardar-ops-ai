@@ -7,7 +7,7 @@ Everyone uses `span()` for stages, tool calls and LLM calls:
 Naming: `stage.<name>` (runner), `job.<topic>` (worker), `tool.<name>`, `llm.<call>`, `http <METHOD> <route>`.
 
 What each process emits (call `setup(process)` once at start; the API and the worker do):
-- Traces: OpenTelemetry SDK. Finished spans go to the `spans` table (batched, shared by all processes, shown
+- Traces: OpenTelemetry SDK. Finished spans go to the `platform_spans` table (batched, shared by all processes, shown
   on /platform) and, when OTEL_EXPORTER_OTLP_ENDPOINT is set and the OTLP exporter is installed, to a
   collector too (pset_final/stack/otel-collector.yaml). SARDAR_OTEL_CONSOLE=1 also prints them.
 - Metrics: OTel instruments (api.requests, api.latency_ms, jobs) exported over OTLP when configured; the
