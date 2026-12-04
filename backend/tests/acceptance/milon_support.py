@@ -66,7 +66,7 @@ def replay_and_observe(client: TestClient, scenario: str, reading: str = "correc
     obs = observe_store()
     ctx = PipelineContext(run=obs.scenario_run(obs.get_run(run_id)), incident=None, anomaly=None)
     cmd = deps.incident_command()
-    outcome = Pipeline(build_observe_stages(obs, cmd), cmd).run(ctx)
+    outcome = Pipeline(build_observe_stages(obs), cmd).run(ctx)
     return run_id, ctx, outcome
 
 

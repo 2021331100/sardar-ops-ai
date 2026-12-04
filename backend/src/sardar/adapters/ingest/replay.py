@@ -68,9 +68,9 @@ def observe_config(observe: ObserveStore) -> ObserveConfig:
         raise ValidationFailed("SLO configuration is invalid", detail=str(exc)) from exc
 
 
-def build_observe_stages(observe: ObserveStore, incidents=None) -> list:
-    """Collect + Observe for the pipeline (Sagor's deps registers these)."""
-    return [CollectStage(observe), ObserveStage(observe, lambda: observe_config(observe), incidents)]
+def build_observe_stages(observe: ObserveStore) -> list:
+    """Collect + Observe, for tests and tools; the worker builds them through from_services."""
+    return [CollectStage(observe), ObserveStage(observe, lambda: observe_config(observe))]
 
 
 def _handoff(run: ScenarioRun, kind: str, records: list[dict[str, Any]]) -> str:
