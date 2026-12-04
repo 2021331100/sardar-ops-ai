@@ -1,9 +1,11 @@
 // Owner: Sagor. App shell: left nav, environment bar (fixture reading, adapters, instance, role), degraded banner.
 import {
-  CheckSquare, FlaskConical, GaugeCircle, GraduationCap, LayoutGrid, ListTree, Server, SlidersHorizontal,
+  CheckSquare, FlaskConical, GaugeCircle, GraduationCap, LayoutGrid, ListTree, PanelLeftClose, PanelLeftOpen, Server,
+  SlidersHorizontal,
 } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { Banner } from "../ui";
+import { Banner, Tooltip, cx } from "../ui";
 import { usePlatformStatus } from "../features/platform/usePlatformStatus";
 import { ROLES, useRole } from "./role";
 
@@ -23,7 +25,7 @@ function EnvironmentBar() {
   const status = usePlatformStatus();
   const s = status.data;
   return (
-    <div className="flex h-10 items-center gap-4 border-b border-border bg-surface px-4 text-sm text-text-2">
+    <div className="flex h-11 items-center gap-4 border-b border-border bg-surface px-4 text-sm text-text-2">
       <span>
         Fixture reading <span className="font-mono text-text">{s?.fixture_reading ?? "-"}</span>
       </span>
@@ -86,32 +88,101 @@ function DegradedBanner() {
   );
 }
 
+const NAV_KEY = "sardar.nav-collapsed";
+
+/** Collapsed rail state: remembered per browser, toggled by the button or the "[" key. */
+function useNavCollapsed() {
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem(NAV_KEY) === "1");
+  const toggle = useCallback(() => setCollapsed((c) => !c), []);
+  useEffect(() => localStorage.setItem(NAV_KEY, collapsed ? "1" : "0"), [collapsed]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== "[" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
+      toggle();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggle]);
+  return { collapsed, toggle };
+}
+
+function NavRail() {
+  const { collapsed, toggle } = useNavCollapsed();
+  const ToggleIcon = collapsed ? PanelLeftOpen : PanelLeftClose;
+  return (
+    <nav
+      aria-label="Main"
+      className={cx(
+        "flex shrink-0 flex-col border-r border-nav-border bg-nav-bg transition-[width] duration-150 motion-reduce:transition-none",
+        collapsed ? "w-14" : "w-56",
+      )}
+    >
+      <div className={cx("flex h-11 items-center gap-2 border-b border-nav-border font-semibold text-nav-text-strong", collapsed ? "justify-center" : "px-4")}>
+        <img src="/logo.svg" alt="" width={20} height={20} className="shrink-0" />
+        {!collapsed && <span className="truncate">SARDAR OPS AI</span>}
+      </div>
+      <ul className="m-0 list-none p-0 py-2">
+        {NAV.map(({ to, label, icon: Icon, end }) => {
+          const link = (
+            <NavLink
+              to={to}
+              end={end}
+              aria-label={collapsed ? label : undefined}
+              className={({ isActive }) =>
+                cx(
+                  "flex h-9 w-full items-center gap-2.5 border-l-2",
+                  collapsed ? "justify-center px-0" : "pl-[14px] pr-4",
+                  isActive
+                    ? "border-nav-accent bg-nav-surface font-medium text-nav-text-strong"
+                    : "border-transparent text-nav-text hover:bg-nav-surface hover:text-nav-text-strong",
+                )
+              }
+            >
+              <Icon size={16} aria-hidden className="shrink-0" />
+              {!collapsed && <span className="truncate">{label}</span>}
+            </NavLink>
+          );
+          return (
+            <li key={to}>
+              {collapsed ? (
+                <Tooltip content={label} side="right" className="flex w-full">
+                  {link}
+                </Tooltip>
+              ) : (
+                link
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="mt-auto border-t border-nav-border">
+        {!collapsed && <div className="px-4 pt-2 text-sm text-nav-text">Times shown in BST (UTC+6)</div>}
+        <Tooltip content={collapsed ? "Expand navigation  [" : "Collapse navigation  ["} side="right" className="flex w-full">
+          <button
+            type="button"
+            onClick={toggle}
+            aria-expanded={!collapsed}
+            aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
+            className={cx(
+              "flex h-9 w-full cursor-pointer items-center gap-2.5 border-0 bg-transparent text-nav-text hover:bg-nav-surface hover:text-nav-text-strong",
+              collapsed ? "justify-center" : "px-4",
+            )}
+          >
+            <ToggleIcon size={16} aria-hidden className="shrink-0" />
+            {!collapsed && <span>Collapse</span>}
+          </button>
+        </Tooltip>
+      </div>
+    </nav>
+  );
+}
+
 export function Shell() {
   return (
     <div className="flex h-full">
-      <nav className="flex w-52 shrink-0 flex-col border-r border-nav-border bg-nav-bg">
-        <div className="flex h-10 items-center gap-2 border-b border-nav-border px-4 font-semibold text-nav-text-strong">
-          <img src="/logo.svg" alt="" width={20} height={20} className="shrink-0" />
-          SARDAR OPS AI
-        </div>
-        <ul className="py-2">
-          {NAV.map(({ to, label, icon: Icon, end }) => (
-            <li key={to}>
-              <NavLink
-                to={to}
-                end={end}
-                className={({ isActive }) =>
-                  `flex h-8 items-center gap-2 border-l-2 pl-[14px] pr-4 ${isActive ? "border-nav-accent bg-nav-surface font-medium text-nav-text-strong" : "border-transparent text-nav-text hover:bg-nav-surface hover:text-nav-text-strong"}`
-                }
-              >
-                <Icon size={15} aria-hidden />
-                {label}
-              </NavLink>
-            </li>
-          ))}
-        </ul>
-        <div className="mt-auto border-t border-nav-border px-4 py-2 text-sm text-nav-text">Times shown in BST (UTC+6)</div>
-      </nav>
+      <NavRail />
       <div className="flex min-w-0 flex-1 flex-col">
         <EnvironmentBar />
         <DegradedBanner />
