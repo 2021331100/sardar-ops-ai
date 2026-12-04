@@ -11,10 +11,18 @@ from sardar.adapters.reasoning.claude_adapter import ClaudeReasoning, extract_js
 from sardar.adapters.reasoning.factory import FallbackReasoning, make_reasoning
 from sardar.adapters.reasoning.fault_adapter import FaultReasoning
 from sardar.adapters.reasoning.rules_adapter import RulesReasoning
-from sardar.adapters.resilience import CircuitBreaker
+from sardar.adapters.resilience import CircuitBreaker, breaker_snapshots, reset_registry
 from sardar.domain.agent.guardrails import check_output
 from sardar.domain.agent.schema import validate
 from sardar.domain.agent.tasks import SYSTEM_PROMPT, TASK_SCHEMAS
+
+
+@pytest.fixture(autouse=True)
+def _fresh_breakers():
+    reset_registry()  # the "llm" breaker is shared by name across the process
+    yield
+    reset_registry()
+
 
 CONFIG = {
     "llm": {"models": {"heavy": "claude-sonnet-5-5", "light": "claude-haiku-5-5"}, "timeout_seconds": 5}
@@ -152,3 +160,9 @@ def test_fault_adapter_replays_in_order_and_guardrails_reject(pset_dir, load_fix
     assert not check.accepted and check.rejected_by.layer == "output"
     second = adapter.complete("plan_step", {}, {})
     assert second.raw_text == faults["outputs"][1]["raw"]
+
+
+def test_default_breaker_is_the_shared_llm_breaker():
+    adapter = ClaudeReasoning(CONFIG, client=FakeClient(ConnectionError("down")))
+    adapter.complete("narrate", {}, {})
+    assert any(b["name"] == "llm" and b["failures"] == 1 for b in breaker_snapshots())

@@ -17,6 +17,7 @@ import re
 from typing import Any
 
 from sardar.adapters.resilience import BreakerOpen, CircuitBreaker
+from sardar.adapters.resilience import breaker as shared_breaker
 from sardar.domain.agent.tasks import build_prompt
 from sardar.domain.types import ReasoningResult
 
@@ -49,7 +50,8 @@ class ClaudeReasoning:
         self.timeout = float(llm.get("timeout_seconds", 30))
         self.max_tokens = int(llm.get("max_output_tokens", 16000))
         self.api_key_env = llm.get("api_key_env", "ANTHROPIC_API_KEY")
-        self.breaker = breaker or CircuitBreaker("reasoning.claude", failure_threshold=3, reset_seconds=60)
+        # one shared breaker named "llm": its state shows on /ready and /platform/status
+        self.breaker = breaker if breaker is not None else shared_breaker("llm", 3, 60.0)
         self._client = client
 
     def _model_for(self, task: str) -> str:

@@ -16,9 +16,9 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header
 from pydantic import BaseModel, Field
 
-from sardar.app.deps import incident_command, store
+from sardar.app.deps import incident_command, require_writable
 from sardar.domain.codec import to_jsonable
-from sardar.domain.errors import DegradedReadOnly, ForbiddenRole, NotFound, ValidationFailed
+from sardar.domain.errors import ForbiddenRole, NotFound, ValidationFailed
 from sardar.domain.events import EventType
 from sardar.domain.incidents import HUMAN_ROLES
 from sardar.domain.types import Attribution, Candidate, EvidenceKind, EvidenceRef, Status
@@ -85,14 +85,11 @@ def _corrected(att: Attribution, c: Correction, rationale: str) -> Attribution:
 
 @router.post("/incidents/{incident_id}/attribution")
 def review_attribution(incident_id: str, body: ReviewBody, x_role: Role, x_actor: Actor) -> dict:
+    require_writable()  # fail closed before anything else (CONTRACTS.md reliability rules)
     if x_role not in HUMAN_ROLES:
         raise ForbiddenRole(
             f"Role {x_role!r} may not review an attribution",
             detail=f"requires a human role: {', '.join(sorted(HUMAN_ROLES))}",
-        )
-    if not store().healthy():
-        raise DegradedReadOnly(
-            "Store unavailable: writes are disabled", detail="reads still work; retry later"
         )
     incident, att = _current(incident_id)
     svc = incident_command()
