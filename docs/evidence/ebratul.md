@@ -108,6 +108,7 @@ Sections 2 and 5 of the raw output.
 | A after the roll back | `recovered`: cause removed (both fields restored to Git's previous values) and symptom resolved (error rate 0.095% over 2 hold windows, burn 0.9×, limit 2×) | measured, on simulated post-remediation telemetry |
 | M | The ladder state is `cause_removed_symptom_persists`. The plan is `load_shed` plus `escalate`. After approval, verification shows the cause still removed and the symptom resolved over 2 windows. One plan was proposed, so there is no loop. | measured, on simulated telemetry |
 | A plan that keeps failing verification | Escalates after `max_identical_plans` with the full evidence bundle: attribution, plan, actions, verifications and trajectory (`test_api_flow.test_H_no_endless_retry_escalates_with_the_bundle`) | implemented |
+| H, cause is a remediation that already ran (attribution's `source: remediation`, or a roll_back in the history that set the value the cause is now at) | Ladder state `remediation_caused`: rolling it back would restore the value it was reverting, so both revisions are broken. The plan is a single `escalate` and the incident escalates at once with the bundle. Nothing runs. Tested on the shipped set and seed 7, with the cause read from the fixture through attribution's own ingest (`test_remediation_caused.py`). The Plan tab shows the reason in a banner. | implemented |
 
 Cause removed and symptom resolved are checked and reported separately, both in the API and on the Verify tab. **Label:** implemented.
 
@@ -132,7 +133,7 @@ Section 3 of the raw output.
 - **H on the live path stops at NEEDS_REVIEW.**
   - What happens: the attribution declines host_ejection ("no change on ledger-service touches a field that can cause host_ejection"), so no plan is made. History stays readable.
   - What is tested: the remediation half of H, with a plan that fails verification, escalating after `max_identical_plans` with the bundle and no endless retry, is tested with an attributed cause.
-  - Where it is tracked: the attribution side is in [#19](https://github.com/2021331100/sardar-ops-ai/issues/19).
+  - Where it is tracked: the attribution side is in [#19](https://github.com/2021331100/sardar-ops-ai/issues/19). Omi's attribution names the earlier remediation as the cause once Milon's ingest of `context.remediation_attempt` is on main. The ladder already handles that cause (`remediation_caused`, above).
   - **Label:** implemented for the remediation half; the live end-to-end path is open.
 - **The sync-window case waits in `waiting_sync`** until the run's clock passes the window's end. The script stops there; the worker retry is covered by the test above.
 - **Revert PRs go to a local Git repository, not to GitHub.** With a real forge, the `GitPort` adapter would call its API. The domain saga, the guards and the ladder would not change (ADR-0005).

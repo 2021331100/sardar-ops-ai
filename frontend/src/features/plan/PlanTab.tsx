@@ -268,6 +268,13 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
             </Banner>
           )}
 
+          {plan.ladder?.basis?.state === "remediation_caused" && (
+            <Banner tone="danger" title="The cause is a remediation that already ran">
+              {String(plan.ladder.basis.state_note ?? "")} The plan hands the incident to a human with the evidence
+              bundle.
+            </Banner>
+          )}
+
           <ErrorBanner
             title={refusal ? `Refused: ${refusal.code}` : ""}
             info={refusal}
