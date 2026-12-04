@@ -6,23 +6,32 @@ Run from the repo root:  python docs/evidence/milon_observe_replay.py
 (needs the backend installed: pip install -e "backend[dev]", and pset_final/ present)
 """
 import pathlib
+
 sys_path_src = str(pathlib.Path(__file__).resolve().parents[2] / "backend" / "src")
-import os, sys, tempfile, platform, subprocess, time
+import os
+import platform
+import subprocess
+import sys
+import tempfile
+import time
+
 sys.path.insert(0, sys_path_src)
 from datetime import UTC, datetime
+
 sys.stdout.reconfigure(encoding="utf-8")
 tmp = tempfile.mkdtemp()
 os.environ["SARDAR_DB"] = os.path.join(tmp, "evidence.db")
-from sardar.app import config, deps
-from sardar.adapters.store.migrate import migrate
 from sardar.adapters.ingest.observe_store import ObserveStore
 from sardar.adapters.ingest.replay import ReplayService, build_observe_stages
+from sardar.adapters.store.migrate import migrate
+from sardar.app import config, deps
 from sardar.domain.pipeline import Pipeline
 from sardar.domain.types import PipelineContext
+
 config.settings.cache_clear(); migrate(config.settings().db_path)
 store = deps.store(); obs = ObserveStore(config.settings().db_path); cmd = deps.incident_command()
 rs = ReplayService(obs, store)
-sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], check=False, capture_output=True, text=True).stdout.strip()
 print(f"started {datetime.now(UTC).isoformat(timespec='seconds')} commit {sha} python {platform.python_version()} {platform.system()} {platform.release()}")
 print("| reading | seed | scenario | run | excluded (canary/shed/retry) | user-visible bad / total | burn 5m | firing tiers | kind | severity | ms |")
 print("|---|---|---|---|---|---|---|---|---|---|---|")
@@ -47,7 +56,7 @@ for seed in (None, 7):
 print()
 print("| file | run | incident | signature | severity | reason | related |")
 print("|---|---|---|---|---|---|---|")
-for info in rs.scenarios():
+for info in rs.scenarios()[0]:
     if info.part == "I":
         continue
     run_id = rs.replay(info.id, seed=None, reading="corrected", actor="evidence", role="sre")["id"]
