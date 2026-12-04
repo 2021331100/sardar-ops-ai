@@ -37,6 +37,11 @@ src = ["src", "tests"]
 select = ["E", "F", "W", "I", "B", "UP"]
 ignore = ["E501", "UP042"]  # CONTRACTS.md uses (str, Enum)
 
+[tool.ruff.lint.isort]
+# Tests do `from conftest import ...` (their folder's conftest). tests/conftest.py would make ruff call
+# that first-party and re-sort those imports; keep them where they were.
+known-third-party = ["conftest"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
