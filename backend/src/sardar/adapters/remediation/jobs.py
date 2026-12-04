@@ -6,7 +6,9 @@ Sagor's worker imports this module (deps.JOB_MODULES) and picks up:
   verify          {incident_id, plan_id}
                   runs only while the incident is VERIFYING and not yet recovered, so a redelivered job
                   (or the Verify stage having already run) is a no-op, not a dead letter
-  PERIODIC        approval timeouts -> escalate (never auto-approve); controller reverts of a direct fix
+  PERIODIC        approval timeouts -> escalate (never auto-approve), closing an open revert PR; merged
+                  revert PRs waiting on a deny sync window -> sync and VERIFYING once it closes; controller
+                  reverts of a direct fix
                   once a deny sync window closes (action_failed, reason controller_revert: alert #3);
                   notifications relay (event history -> in-app inbox + structured log, Observer)
 
@@ -71,6 +73,12 @@ def approval_timeouts(services: Any) -> None:
     wire(services).remediation.check_timeouts()
 
 
+def waiting_syncs(services: Any) -> None:
+    """A merged revert PR held by a deny sync window is synced once the window has closed."""
+    with saga_span("job.waiting_syncs"):
+        wire(services).remediation.retry_waiting_syncs()
+
+
 def controller_reverts(services: Any) -> None:
     """A direct fix held only by a deny sync window is put back by the controller once it may sync again."""
     with saga_span("job.controller_reverts"):
@@ -104,6 +112,6 @@ def notify_tick(services: Any) -> None:
 _relays: dict[tuple[str, str], NotificationRelay] = {}
 
 JOB_HANDLERS = {"execute_action": execute_action, "verify": verify}
-PERIODIC = [approval_timeouts, controller_reverts, notify_tick]
+PERIODIC = [approval_timeouts, waiting_syncs, controller_reverts, notify_tick]
 
 remediation_stage.register_wiring(wire)

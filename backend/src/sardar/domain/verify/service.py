@@ -17,6 +17,7 @@ from typing import Any
 from sardar.domain.codec import to_jsonable
 from sardar.domain.errors import ForbiddenRole, InvalidTransition, ValidationFailed, VerificationMissing
 from sardar.domain.events import EventType as E
+from sardar.domain.remediation.drift import DIRECT_KINDS
 from sardar.domain.remediation.ports import TelemetryProbe
 from sardar.domain.remediation.service import HUMAN_ROLES, RemediationService, plan_signature
 from sardar.domain.types import Status, Verification
@@ -26,6 +27,16 @@ def _applied(service: RemediationService, incident_id: str) -> list[dict]:
     return [k.result for k in service.repo.keys_for(incident_id)
             if k.state == "done" and (k.result or {}).get("outcome") == "applied"
             and (k.result or {}).get("kind") not in ("escalate", "ask_operator")]
+
+
+def out_of_band_write(applied: list[dict]) -> bool:
+    """Whether a reconciler would fight what is live: only a direct roll_back of Git-owned config counts,
+    and only if no merged revert PR (a Git sync) came after it. load_shed, circuit breakers, retries and the
+    other mesh settings act on objects no GitOps controller owns, and a revert PR is applied by the
+    controller itself."""
+    last_git = max((i for i, r in enumerate(applied) if r.get("kind") == "open_revert_pr"), default=-1)
+    return any(r.get("kind") in DIRECT_KINDS and (r.get("args") or {}).get("via", "apply") == "apply"
+               for r in applied[last_git + 1:])
 
 
 def cause_check(cluster: Any, applied: list[dict]) -> tuple[bool, str]:
@@ -86,8 +97,7 @@ class VerifyService:
         budget_rate = 1.0 - self.probe.objective(incident.service)
         threshold = budget_rate * config.symptom_max_burn
         load_shed = any(r.get("kind") == "load_shed" for r in applied)
-        out_of_band = any((r.get("args") or {}).get("via", "apply") == "apply"
-                          and r.get("kind") != "open_revert_pr" for r in applied)
+        out_of_band = out_of_band_write(applied)
         restored = [((r.get("args") or {}).get("object_ref"), f["field"], f["to_value"])
                     for r in applied if r.get("kind") in ("roll_back", "open_revert_pr")
                     for f in ((r.get("args") or {}).get("fields") or [])]

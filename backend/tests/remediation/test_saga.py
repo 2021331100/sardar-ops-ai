@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from test_api_flow import AGENT, FIXTURES, PLATFORM, SRE, events, open_attributed, primary, status
@@ -16,6 +16,7 @@ from test_api_flow import AGENT, FIXTURES, PLATFORM, SRE, events, open_attribute
 from sardar.app import deps
 from sardar.domain.events import EventType as E
 from sardar.domain.remediation.ports import RunInfo
+from sardar.domain.safety.context import window_state
 from sardar.domain.types import Anomaly, Status
 
 VARIANTS = FIXTURES / "advanced" / "variants"
@@ -206,7 +207,8 @@ def test_failed_sync_reverts_the_merge(env, monkeypatch):
                     json={"plan_id": plan["id"], "action_id": act["id"], "idempotency_key": "sync-fail"})
     assert r.json()["outcome"] == "failed"
     saga = saga_of(client, inc)
-    assert [c["compensation"] for c in saga["compensations"]] == ["revert_merge", "close_pr"]
+    # the controller applies Git again only after the merge is reverted
+    assert [c["compensation"] for c in saga["compensations"]] == ["revert_merge", "resync", "close_pr"]
     root = repo_root(services, saga["run_id"])
     assert git(root, "log", "-1", "--format=%s", "main").startswith("Revert")
     assert status(client, inc) == "ESCALATED"
@@ -238,21 +240,40 @@ def test_flux_slow_predicts_the_silent_revert_and_the_git_path_requests_a_reconc
     assert sync["mode"] == "interval" and "silently reverted" in sync["how"]
 
 
-def test_sync_window_defers_the_git_sync_and_says_when(env):
+def test_sync_window_holds_the_merged_pr_and_the_worker_syncs_when_it_closes(env):
     client, services = env
+    svc = services.remediation
     _mode(services, "git_pr")
-    inc, _ = open_variant(services, "gitops-sync-window", "RUN-0106")
+    inc, ctx = open_variant(services, "gitops-sync-window", "RUN-0106")
     plan = client.post(f"/api/incidents/{inc}/plans", headers=AGENT).json()["plan"]
     act = primary(plan)
     client.post(f"/api/incidents/{inc}/approvals", headers=PLATFORM,
                 json={"action_id": act["id"], "decision": "approve", "rationale": "go"})
     r = client.post(f"/api/incidents/{inc}/actions", headers=SRE,
                     json={"plan_id": plan["id"], "action_id": act["id"], "idempotency_key": "sw-merge"})
-    assert r.json()["outcome"] == "failed"
+    # a deny window after the merge is a wait, not a failure: nothing is compensated or escalated
+    assert r.json()["outcome"] == "waiting_sync"
     saga = saga_of(client, inc)
-    assert steps(saga)["sync"] == "waiting" and steps(saga)["merge"] == "done"
+    assert saga["status"] == "waiting_sync" and steps(saga)["sync"] == "waiting" and steps(saga)["merge"] == "done"
     assert "deny sync window" in next(s for s in saga["steps"] if s["name"] == "sync")["detail"]["reason"]
-    assert status(client, inc) == "ESCALATED"
+    assert status(client, inc) == "EXECUTING" and not events(client, inc, "action_failed")
+    waits = len(events(client, inc, "saga_step"))
+
+    # the window's end, read from the fixture
+    data = ctx["data"]
+    end = datetime.fromisoformat(data["window"]["end"])
+    left = window_state(data["context"]["sync_windows"][0], end)["until"] - end
+    merged_at = datetime.fromisoformat(next(s for s in saga["steps"] if s["name"] == "merge")["at"])
+
+    assert svc.retry_waiting_syncs(now=merged_at + left - timedelta(minutes=1)) == []
+    assert len(events(client, inc, "saga_step")) == waits, "a tick inside the window records nothing"
+
+    assert svc.retry_waiting_syncs(now=merged_at + left + timedelta(minutes=1)) == [saga["id"]]
+    saga = saga_of(client, inc)
+    assert saga["status"] == "verifying" and steps(saga)["sync"] == "done"
+    assert status(client, inc) == "VERIFYING" and events(client, inc, "action_executed")
+    assert svc.repo.get_key("sw-merge").result["outcome"] == "applied"
+    assert svc.retry_waiting_syncs(now=merged_at + left + timedelta(minutes=2)) == []
 
 
 def test_dry_run_shows_the_patch_without_opening_a_pr(env):
@@ -303,6 +324,6 @@ def test_each_git_and_controller_call_runs_in_a_saga_span():
     runner.merge_and_sync(saga, action, object(), "sre-1", "ok")
 
     assert [n for n, _ in spans] == ["saga.open_pr", "saga.ci", "saga.merge", "saga.sync",
-                                     "saga.revert_merge", "saga.close_pr"]
+                                     "saga.revert_merge", "saga.resync", "saga.close_pr"]
     assert spans[0][1] == {"incident_id": "INC-1", "run_id": "RUN-1", "saga_id": "SAGA-1", "action_id": "ACT-1"}
     assert saga["status"] == "compensated"

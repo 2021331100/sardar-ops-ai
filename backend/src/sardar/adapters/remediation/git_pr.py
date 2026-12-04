@@ -8,12 +8,23 @@ would also undo later commits on the same file such as an EMERGENCY- change). CI
 manifest, checks the schema and pool values, and confirms that later commits are untouched.
 
 Repositories live under `<db dir>/gitops/<db name>/<run id>/infra-mesh` (git-ignored runtime data).
+
+Two API instances and the worker can work on the same run at once, so every sequence that changes a
+repository (build, PR branch, CI's trial merge, merge, revert, branch delete) holds an exclusive `fcntl`
+lock on `<run id>/.git-lock`. A build that stops half-way leaves `<run id>/.building` behind and the next
+call rebuilds the repository from scratch. CI's merge check uses `git merge-tree --write-tree` (git 2.38+)
+and a trial `merge --no-commit` that is always aborted on older git.
 """
 from __future__ import annotations
 
+import fcntl
+import functools
 import os
+import re
+import shutil
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -30,8 +41,18 @@ _POSITIVE_SUFFIXES = ("maxConnections", "http1MaxPendingRequests", "http2MaxRequ
                       "maxRetries")
 
 
+MERGE_TREE_WRITE_TREE = (2, 38)   # first git with `merge-tree --write-tree`
+
+
 class GitError(RuntimeError):
     pass
+
+
+@functools.lru_cache(maxsize=1)
+def git_version() -> tuple[int, int]:
+    out = subprocess.run(["git", "--version"], capture_output=True, text=True, check=False).stdout
+    m = re.search(r"(\d+)\.(\d+)", out)
+    return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
 
 
 def _value(v: Any) -> Any:
@@ -70,17 +91,21 @@ class GitRepo:
     # ------------------------------------------------------------------ plumbing
     def git(self, *args: str, author: tuple[str, str] | None = None, date: str | None = None,
             check: bool = True) -> str:
+        proc = self.run(*args, author=author, date=date)
+        if check and proc.returncode != 0:
+            raise GitError(f"git {' '.join(args)} failed: {proc.stderr.strip() or proc.stdout.strip()}")
+        return proc.stdout
+
+    def run(self, *args: str, author: tuple[str, str] | None = None,
+            date: str | None = None) -> subprocess.CompletedProcess:
         name, email = author or (BOT_NAME, BOT_EMAIL)
         env = {**os.environ, "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email, "GIT_COMMITTER_NAME": name,
                "GIT_COMMITTER_EMAIL": email, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0",
                "HOME": str(self.root.parent)}
         if date:
             env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = date
-        proc = subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", *args],
+        return subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", *args],
                               cwd=self.root, env=env, capture_output=True, text=True, check=False)
-        if check and proc.returncode != 0:
-            raise GitError(f"git {' '.join(args)} failed: {proc.stderr.strip() or proc.stdout.strip()}")
-        return proc.stdout
 
     def exists(self) -> bool:
         return (self.root / ".git").exists()
@@ -116,13 +141,34 @@ class GitPrAdapter:
     def repo(self, run_id: str) -> GitRepo:
         return GitRepo(self.base / run_id / "infra-mesh")
 
+    @contextmanager
+    def _locked(self, run_id: str) -> Iterator[None]:
+        """Exclusive per-run lock across processes and threads (one open file description per holder)."""
+        path = self.base / run_id / ".git-lock"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+
     # ------------------------------------------------------------------ build
     def ensure(self, snapshot: SafetySnapshot) -> dict:
-        """Create the run's repository from its Git history once; later calls return its head."""
+        """Create the run's repository from its Git history once; later calls return its head.
+        A build that stopped half-way (its `.building` marker is still there) is thrown away and redone."""
+        with self._locked(snapshot.run.id):
+            return self._ensure(snapshot)
+
+    def _ensure(self, snapshot: SafetySnapshot) -> dict:
         repo = self.repo(snapshot.run.id)
-        if repo.exists():
+        building = repo.root.parent / ".building"
+        if repo.exists() and not building.exists():
             return {"path": str(repo.root), "head": repo.head(), "created": False}
+        if repo.root.exists():
+            shutil.rmtree(repo.root)
         repo.root.mkdir(parents=True, exist_ok=True)
+        building.touch()
         repo.git("init", "-q", "-b", "main")
         commits = _commits(snapshot.changes, snapshot.run.sim_now)
         docs: dict[str, dict] = {}
@@ -148,7 +194,9 @@ class GitPrAdapter:
                 (f"\nchange-record: {head.change_record}" if head.change_record else "")
             repo.git("commit", "-q", "-m", message, author=(author.split("@")[0], author),
                      date=head.at.replace(microsecond=0).isoformat())
-        return {"path": str(repo.root), "head": repo.head(), "created": True}
+        head_sha = repo.head()
+        building.unlink()
+        return {"path": str(repo.root), "head": head_sha, "created": True}
 
     def _write(self, repo: GitRepo, docs: dict[str, dict]) -> None:
         for path, doc in docs.items():
@@ -169,6 +217,10 @@ class GitPrAdapter:
 
     def open_pr(self, run_id: str, spec: dict) -> dict:
         """Branch + one commit with the field-level patch. Same branch again returns the same PR."""
+        with self._locked(run_id):
+            return self._open_pr(run_id, spec)
+
+    def _open_pr(self, run_id: str, spec: dict) -> dict:
         repo = self.repo(run_id)
         branch = spec["branch"]
         base = repo.head("main")
@@ -198,6 +250,10 @@ class GitPrAdapter:
     def ci(self, run_id: str, pr: dict, spec: dict) -> list[dict]:
         """YAML parses, manifest schema holds, pool values are positive, later commits are untouched,
         the branch merges cleanly."""
+        with self._locked(run_id):
+            return self._ci(run_id, pr, spec)
+
+    def _ci(self, run_id: str, pr: dict, spec: dict) -> list[dict]:
         repo = self.repo(run_id)
         checks: list[dict] = []
         text = repo.git("show", f"{pr['branch']}:{spec['path']}", check=False)
@@ -231,29 +287,33 @@ class GitPrAdapter:
             else "no later commit on this file" if not protected
             else "would undo " + ", ".join(p["field"] for p in changed),
         })
-        merge = repo.git("merge-tree", "--write-tree", "main", pr["branch"], check=False)
-        clean = bool(merge.strip()) and "CONFLICT" not in merge
+        clean = _merges_cleanly(repo, pr["branch"])
         checks.append({"name": "mergeable", "ok": clean,
                        "detail": "merges cleanly into main" if clean else "conflicts with main"})
         return checks
 
     def merge(self, run_id: str, pr: dict, message: str, approver: str) -> dict:
-        repo = self.repo(run_id)
-        if pr.get("merge_sha") and repo.git("cat-file", "-t", pr["merge_sha"], check=False).strip() == "commit":
-            return {"merge_sha": pr["merge_sha"], "already": True}
-        repo.git("merge", "-q", "--no-ff", "-m", f"{message}\n\nApproved-by: {approver}", pr["branch"])
-        return {"merge_sha": repo.head("main"), "already": False}
+        with self._locked(run_id):
+            repo = self.repo(run_id)
+            if pr.get("merge_sha") and repo.git("cat-file", "-t", pr["merge_sha"], check=False).strip() == "commit":
+                return {"merge_sha": pr["merge_sha"], "already": True}
+            repo.git("checkout", "-q", "main")
+            repo.git("merge", "-q", "--no-ff", "-m", f"{message}\n\nApproved-by: {approver}", pr["branch"])
+            return {"merge_sha": repo.head("main"), "already": False}
 
     def close(self, run_id: str, pr: dict) -> dict:
-        repo = self.repo(run_id)
-        if repo.branch_exists(pr["branch"]):
-            repo.git("branch", "-q", "-D", pr["branch"])
-        return {"branch": pr["branch"], "state": "closed"}
+        with self._locked(run_id):
+            repo = self.repo(run_id)
+            if repo.branch_exists(pr["branch"]):
+                repo.git("branch", "-q", "-D", pr["branch"])
+            return {"branch": pr["branch"], "state": "closed"}
 
     def revert_merge(self, run_id: str, pr: dict) -> dict:
-        repo = self.repo(run_id)
-        repo.git("revert", "--no-edit", "-m", "1", pr["merge_sha"])
-        return {"revert_sha": repo.head("main")}
+        with self._locked(run_id):
+            repo = self.repo(run_id)
+            repo.git("checkout", "-q", "main")
+            repo.git("revert", "--no-edit", "-m", "1", pr["merge_sha"])
+            return {"revert_sha": repo.head("main")}
 
     def values(self, run_id: str, path: str, fields: Iterable[str], ref: str = "main") -> dict[str, str | None]:
         doc = self.repo(run_id).read(path, ref)
@@ -262,6 +322,20 @@ class GitPrAdapter:
     def log(self, run_id: str, limit: int = 20) -> list[dict]:
         repo = self.repo(run_id)
         return repo.log(limit) if repo.exists() else []
+
+
+def _merges_cleanly(repo: GitRepo, branch: str) -> bool:
+    """Whether `branch` merges into main without conflicts. Called with the run's lock held."""
+    if git_version() >= MERGE_TREE_WRITE_TREE:
+        # exit 0: clean, 1: conflicts, anything else: an error (treated as not mergeable)
+        return repo.run("merge-tree", "--write-tree", "main", branch).returncode == 0
+    # older git: a trial merge in the working tree on main, always undone
+    repo.git("checkout", "-q", "main")
+    try:
+        return repo.run("merge", "--no-commit", "--no-ff", branch).returncode == 0
+    finally:
+        repo.run("merge", "--abort")
+        repo.run("reset", "-q", "--hard", "main")
 
 
 def _positive(v: Any) -> bool:
