@@ -89,8 +89,8 @@ function DegradedBanner() {
 export function Shell() {
   return (
     <div className="flex h-full">
-      <nav className="flex w-52 shrink-0 flex-col border-r border-border bg-surface">
-        <div className="flex h-10 items-center gap-2 border-b border-border px-4 font-semibold">
+      <nav className="flex w-52 shrink-0 flex-col border-r border-nav-border bg-nav-bg">
+        <div className="flex h-10 items-center gap-2 border-b border-nav-border px-4 font-semibold text-nav-text-strong">
           <img src="/logo.svg" alt="" width={20} height={20} className="shrink-0" />
           SARDAR OPS AI
         </div>
@@ -101,7 +101,7 @@ export function Shell() {
                 to={to}
                 end={end}
                 className={({ isActive }) =>
-                  `flex h-8 items-center gap-2 px-4 ${isActive ? "bg-accent-soft text-accent" : "text-text-2 hover:bg-surface-2"}`
+                  `flex h-8 items-center gap-2 border-l-2 pl-[14px] pr-4 ${isActive ? "border-nav-accent bg-nav-surface font-medium text-nav-text-strong" : "border-transparent text-nav-text hover:bg-nav-surface hover:text-nav-text-strong"}`
                 }
               >
                 <Icon size={15} aria-hidden />
@@ -110,7 +110,7 @@ export function Shell() {
             </li>
           ))}
         </ul>
-        <div className="mt-auto border-t border-border px-4 py-2 text-sm text-text-3">Times shown in BST (UTC+6)</div>
+        <div className="mt-auto border-t border-nav-border px-4 py-2 text-sm text-nav-text">Times shown in BST (UTC+6)</div>
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
         <EnvironmentBar />
