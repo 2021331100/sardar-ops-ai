@@ -37,6 +37,7 @@ import {
   type EvidenceRef,
   type LearnedRule,
 } from "./api";
+import { ReviewDrawer } from "../learn/ReviewDrawer";
 import { EvidenceDrawer, type OpenRef } from "./EvidenceDrawer";
 
 type Action = "confirm" | "correct" | "decline";
@@ -125,6 +126,7 @@ export default function CauseTab({ incidentId }: { incidentId: string }) {
   const incident = useIncidentLite(incidentId);
   const [opened, setOpened] = useState<OpenRef | null>(null);
   const [review, setReview] = useState<Action | null>(null);
+  const [showReview, setShowReview] = useState(false);
 
   if (att.isLoading) return <Skeleton variant="rows" count={6} label="Loading the attribution" />;
   const loadErr = errorText(att.error);
@@ -177,6 +179,10 @@ export default function CauseTab({ incidentId }: { incidentId: string }) {
             <Button size="sm" variant="ghost" onClick={() => setReview("decline")}
               disabledReason={a.verdict === "declined" ? "Already declined" : undefined}>
               Decline
+            </Button>
+            <span className="mx-1 w-px self-stretch bg-border" aria-hidden />
+            <Button size="sm" variant="ghost" onClick={() => setShowReview(true)}>
+              Post-incident review
             </Button>
           </div>
         }
@@ -280,6 +286,7 @@ export default function CauseTab({ incidentId }: { incidentId: string }) {
       </div>
 
       <EvidenceDrawer open={opened} runId={runId} onClose={() => setOpened(null)} />
+      <ReviewDrawer incidentId={showReview ? incidentId : null} onClose={() => setShowReview(false)} />
       {review && (
         <ReviewDialog
           incidentId={incidentId}

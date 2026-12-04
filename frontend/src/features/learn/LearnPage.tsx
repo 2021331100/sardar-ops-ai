@@ -1,5 +1,7 @@
 // Owner: Omi. Learn page: measured calibration of attribution (precision, abstention, recall,
-// evidence validity) with its label, and every operator correction with where its rule was applied (R14).
+// evidence validity) with its label, every operator correction with where its rule was applied (R14), and the
+// post-incident review of each incident.
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import { Badge, Banner, Button, Empty, Mono, Panel, Skeleton, Stat, Table, Timestamp } from "../../ui";
@@ -8,11 +10,14 @@ import {
   ratio,
   useCalibration,
   useCorrections,
+  useIncidents,
   useWrite,
+  verdictLabel,
   type CalibrationRun,
   type CorrectionRow,
   type Ratio,
 } from "../cause/api";
+import { ReviewDrawer } from "./ReviewDrawer";
 
 const frac = (r: Ratio) => `${r.numerator} of ${r.denominator}`;
 
@@ -69,6 +74,8 @@ function Latest({ run }: { run: CalibrationRun }) {
 }
 
 export default function LearnPage() {
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const incidents = useIncidents();
   const cal = useCalibration();
   const cor = useCorrections();
   const run = useWrite(() => api.post<CalibrationRun>("/learn/calibration"));
@@ -124,6 +131,52 @@ export default function LearnPage() {
           />
         </Panel>
       )}
+
+      <Panel
+        title="Post-incident reviews"
+        description="Written from each incident's history and agent trajectory: timeline, cause, impact, budget, what worked."
+        flush
+      >
+        {incidents.isLoading ? (
+          <Skeleton variant="rows" count={3} label="Loading incidents" />
+        ) : (
+          <Table
+            label="Post-incident reviews"
+            rows={incidents.data ?? []}
+            rowKey={(i) => i.id}
+            empty={<Empty title="No incident yet" hint="Replay a scenario; a review is written for every incident." />}
+            columns={[
+              {
+                id: "id",
+                header: "Incident",
+                mono: true,
+                cell: (i) => (
+                  <Link className="text-accent underline" to={`/incidents/${i.id}#cause`}>
+                    {i.id}
+                  </Link>
+                ),
+              },
+              { id: "service", header: "Service", mono: true, cell: (i) => i.service },
+              { id: "status", header: "Status", cell: (i) => i.status },
+              {
+                id: "verdict",
+                header: "Cause",
+                cell: (i) => (i.attribution ? verdictLabel[i.attribution.verdict] ?? i.attribution.verdict : "not attributed yet"),
+              },
+              {
+                id: "open",
+                header: "",
+                cell: (i) => (
+                  <Button size="sm" variant="secondary" onClick={() => setReviewing(i.id)}>
+                    Open review
+                  </Button>
+                ),
+              },
+            ]}
+          />
+        )}
+      </Panel>
+      <ReviewDrawer incidentId={reviewing} onClose={() => setReviewing(null)} />
 
       <Panel
         title="Operator corrections"
