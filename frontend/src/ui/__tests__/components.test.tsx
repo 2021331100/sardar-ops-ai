@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { Button, ConfirmDialog, SeverityBadge, StatusBadge, Table, Tabs, Timestamp, type Column } from "../index";
+import { Button, Checkbox, ConfirmDialog, SeverityBadge, StatusBadge, Table, Tabs, Timestamp, type Column } from "../index";
 
 afterEach(cleanup);
 
@@ -122,5 +122,17 @@ describe("Timestamp", () => {
     render(<Timestamp value="2026-12-03T02:01:00+06:00" now="2026-12-03T02:23:00+06:00" />);
     const el = screen.getByText("03 Dec 02:01:00 BST");
     expect(el.getAttribute("title")).toBe("2026-12-02 20:01:00 UTC · 22 min ago");
+  });
+});
+
+describe("Checkbox", () => {
+  it("toggles from its label and reports the new state", () => {
+    const onChange = vi.fn();
+    render(<Checkbox label="canary-route" hint="Exclude canary requests" onChange={onChange} />);
+    const box = screen.getByRole("checkbox", { name: "canary-route" });
+    fireEvent.click(screen.getByText("canary-route"));
+    expect(onChange).toHaveBeenLastCalledWith(true);
+    expect(box.getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.getByText("Exclude canary requests").id).toBe(box.getAttribute("aria-describedby"));
   });
 });

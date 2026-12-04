@@ -56,6 +56,7 @@ export function SagaPanel({ sagas, action }: { sagas: Saga[]; action?: PlanActio
   const [current, ...earlier] = [...sagas].reverse();
   return (
     <Panel
+      tone={SAGA_STATUS[current.status]?.tone === "neutral" ? undefined : SAGA_STATUS[current.status]?.tone}
       title="Git remediation"
       description={
         <>

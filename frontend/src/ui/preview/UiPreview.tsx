@@ -17,6 +17,7 @@ import {
   Drawer,
   Empty,
   EvidenceLink,
+  Checkbox,
   Field,
   IconButton,
   Input,
@@ -456,6 +457,11 @@ export default function UiPreview() {
               <Field label="Note">
                 <Textarea placeholder="Optional" rows={2} />
               </Field>
+            </div>
+            <div className="mt-3 flex flex-wrap gap-6">
+              <Checkbox mono label="canary-route" defaultChecked hint="Exclude requests with is_canary = true" />
+              <Checkbox mono label="retried-attempt" hint="Count only the first attempt of each request" />
+              <Checkbox label="Disabled" disabled />
             </div>
             <div className="mt-4 flex flex-wrap items-center gap-2">
               <Button variant="primary" onClick={() => setConfirmOpen(true)}>

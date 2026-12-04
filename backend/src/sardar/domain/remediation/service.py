@@ -165,6 +165,8 @@ class RemediationService:
             entry = p.kill_switch(on, actor, role, reason, at=self.clock.now())
         except PolicyError as exc:
             raise _policy_error(exc) from None
+        if entry is None:  # already in that state: nothing changed, nothing to record
+            return p.snapshot() | {"history": p.history[-50:]}
         self._save_policy(p)
         self._platform_event(E.KILL_SWITCH_TOGGLED, actor, role, entry)
         return p.snapshot() | {"history": p.history[-50:]}
