@@ -87,7 +87,7 @@ H0–H1-এ placeholder বানানো যাবে (CONTRACTS §২), ত�
 - [x] `README.md` (setup, config, startup, demo roles, reset/seed, AI approach, dependencies, attribution, limitations)।
 - [x] `docs/c4/` context + container diagram (Mermaid যথেষ্ট)।
 - [x] ADR-0001 Hexagonal architecture ও port boundary, ADR-0002 Event sourcing + outbox ও দুই instance।
-- [ ] Freeze: শেষ commit hash `README`-এ, submission form (Team Lead হিসেবে তুমি)।
+- [x] Freeze: শেষ commit hash `README`-এ (`d7fed78`), submission form (Team Lead হিসেবে তুমি)।
 
 ---
 

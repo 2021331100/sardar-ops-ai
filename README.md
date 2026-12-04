@@ -16,7 +16,7 @@ Every decision and refusal is an event in an append-only history.
 |---|---|
 | Team | Sagor (lead: platform core), Milon (SLO, impact, telemetry), Omi (correlation, attribution, AI agent, guardrails), Ebratul (safety chain, remediation, verification, design system) |
 | Repository | https://github.com/2021331100/sardar-ops-ai |
-| Frozen commit | _filled in at code freeze_ |
+| Frozen commit | [`d7fed78`](https://github.com/2021331100/sardar-ops-ai/commit/d7fed786fa7c64f57f3a414975345f876ace9f1d) (`d7fed786fa7c64f57f3a414975345f876ace9f1d`). After it, only this README line and `sagor.md` changed. |
 | Hosted demo | https://mucse.acllubricants.com (sign-in required; see `docs/DEPLOY.md`) |
 
 ---
@@ -179,7 +179,7 @@ infra/                nginx.conf, seed, latency, chaos helpers
 
 ## 10. Known limitations
 
-Status at the time of writing (update at freeze):
+Status at code freeze (`d7fed78`):
 
 - **Revert PRs go to a local Git repository, not to GitHub.** `remediation: git_pr` runs the R11 saga (open PR, CI, approval, merge, sync, compensation) against a local repository rebuilt from each run's Git history.
 - **Open review findings** are tracked in [#19](https://github.com/2021331100/sardar-ops-ai/issues/19) (attribution, learning). The Observe findings ([#21](https://github.com/2021331100/sardar-ops-ai/issues/21)) and the remediation findings ([#24](https://github.com/2021331100/sardar-ops-ai/issues/24)) are fixed, and each fix has a regression test.
