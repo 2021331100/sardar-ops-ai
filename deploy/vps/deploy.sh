@@ -31,6 +31,10 @@ mkdir -p data
 [ -x backend/.venv/bin/python ] || python3 -m venv backend/.venv
 backend/.venv/bin/pip install -q --upgrade pip
 backend/.venv/bin/pip install -q -e backend
+# Server-only override of the reasoning port (repo default is `rules`): /srv/sardar-ops-ai/reasoning holds llm | rules | fault.
+if [ -s /srv/sardar-ops-ai/reasoning ]; then
+  sed -i "s/^\(  reasoning: *\)[a-z]*/\1$(tr -dc a-z < /srv/sardar-ops-ai/reasoning)/" config/adapters.yaml
+fi
 rm -rf fixtures && cp -r pset_final/fixtures fixtures
 PYTHONPATH=backend/src backend/.venv/bin/python -m sardar.adapters.store.migrate --db data/sardar.db
 (cd frontend && npm ci --no-audit --no-fund --silent)
