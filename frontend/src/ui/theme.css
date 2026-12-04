@@ -1,0 +1,67 @@
+/*
+ * Tailwind v4 theme. Import it right after "tailwindcss" in the app's entry CSS:
+ *
+ *   @import "tailwindcss";
+ *   @import "./ui/theme.css";
+ *   @import "./ui/styles.css";
+ *
+ * Every default namespace that could leak a non-token value is reset with
+ * `initial`, so classes such as `bg-blue-500`, `rounded-2xl`, `shadow-lg` or
+ * `text-3xl` simply do not exist. Spacing keeps Tailwind's 4px scale.
+ */
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-overlay: var(--overlay);
+  --color-text: var(--text);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+  --color-on-accent: var(--on-accent);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-sev1: var(--sev1);
+  --color-sev1-hover: var(--sev1-hover);
+  --color-sev1-soft: var(--sev1-soft);
+  --color-sev2: var(--sev2);
+  --color-sev2-soft: var(--sev2-soft);
+  --color-sev3: var(--sev3);
+  --color-sev3-soft: var(--sev3-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+
+  --font-*: initial;
+  --font-sans: var(--ui-font-sans);
+  --font-mono: var(--ui-font-mono);
+
+  /* 12 secondary · 13 base · 15 section title · 20 page title */
+  --text-*: initial;
+  --text-sm: 12px;
+  --text-sm--line-height: 16px;
+  --text-base: 13px;
+  --text-base--line-height: 20px;
+  --text-md: 15px;
+  --text-md--line-height: 22px;
+  --text-lg: 20px;
+  --text-lg--line-height: 28px;
+
+  --radius-*: initial;
+  --radius-sm: var(--radius-control);
+  --radius-md: var(--radius-panel);
+  --radius-full: 9999px;
+
+  --shadow-*: initial;
+  --shadow-dialog: var(--ui-shadow-dialog);
+
+  --drop-shadow-*: initial;
+  --inset-shadow-*: initial;
+  --blur-*: initial;
+}

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import sys
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,13 +8,10 @@ from types import SimpleNamespace
 import pytest
 import yaml
 
-REPO = Path(__file__).resolve().parents[3]
-SRC = REPO / "backend" / "src"
-if str(SRC) not in sys.path:  # until Sagor's pyproject sets pythonpath
-    sys.path.insert(0, str(SRC))
-
 from sardar.adapters.ingest.fixture_loader import FixtureLoader
 from sardar.domain.slo.config import parse_slo_config
+
+REPO = Path(__file__).resolve().parents[3]
 
 FIXTURES = Path(os.environ.get("SARDAR_FIXTURES_DIR", REPO / "pset_final" / "fixtures"))
 MAKE_FIXTURES = REPO / "pset_final" / "tools" / "make_fixtures.py"

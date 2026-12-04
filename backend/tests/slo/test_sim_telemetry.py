@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import FIXTURES
+
 from sardar.adapters.ingest.fixture_loader import FixtureLoader
 from sardar.adapters.metrics.sim_telemetry import (
     ClusterSnapshot,
@@ -74,7 +75,10 @@ def test_out_of_band_fix_under_self_heal_flaps():
     rows = [r for r in w.observations if r["attempt_number"] == 1 and not r["is_canary"] and not r["mesh_rejected"]]
     before = [r for r in rows if r["ts"] < w.revert_at]
     after = [r for r in rows if r["ts"] >= w.revert_at]
-    bad = lambda xs: sum(r["outcome"] != "success" for r in xs) / len(xs)
+
+    def bad(xs):
+        return sum(r["outcome"] != "success" for r in xs) / len(xs)
+
     assert bad(before) < 0.01 and bad(after) > 0.05
 
     via_git = simulate_window(sc, "RUN-T", _restored(sc, controller=ctl, applied_out_of_band=False))

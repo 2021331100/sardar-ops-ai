@@ -1,6 +1,54 @@
-// PLACEHOLDER created by Sagor at H0 (CONTRACTS.md §2, §10). Owner: Milon - replace freely, keep the default export name.
-import { Placeholder } from "../../app/Placeholder";
+// Owner: Milon. Overview widget: the three worst burns among open incidents, and budget left.
+import { Link } from "react-router-dom";
+import { Empty, Panel, SeverityBadge, Skeleton, Table } from "../../ui";
+import { useSloOverview } from "./api";
+import { burn, pct } from "./format";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../../api/client";
+
+interface IncidentLite {
+  id: string;
+  service: string;
+  status: string;
+  severity: string;
+  sli: { single_window_burn: number; budget_remaining_ratio: number; tiers: { tier: number; firing: boolean }[] } | null;
+}
 
 export default function BurnSummaryWidget() {
-  return <Placeholder title={"Burning SLOs"} owner="Milon" />;
+  const incidents = useQuery({ queryKey: ["incidents", "burn-widget"], queryFn: () => api.get<IncidentLite[]>("/incidents") });
+  const overview = useSloOverview();
+  const worst = (incidents.data ?? [])
+    .filter((i) => i.status !== "RESOLVED" && i.sli)
+    .sort((a, b) => (b.sli!.single_window_burn ?? 0) - (a.sli!.single_window_burn ?? 0))
+    .slice(0, 3);
+  const budgetLeft = overview.data?.services.map((s) => `${s.service} ${pct(s.budget_remaining_ratio, 1)} left`).join(" · ");
+
+  return (
+    <Panel
+      title="Worst burn"
+      description={budgetLeft || "No five-minute run measured yet."}
+      actions={<Link className="text-accent underline" to="/slo">SLO page</Link>}
+      flush
+    >
+      {incidents.isLoading ? (
+        <Skeleton variant="rows" count={3} label="Loading burn" />
+      ) : worst.length === 0 ? (
+        <Empty title="No open incident is burning budget" hint="Replay a scenario to see one." />
+      ) : (
+        <Table
+          label="Worst burning incidents"
+          rows={worst}
+          rowKey={(i) => i.id}
+          columns={[
+            { id: "id", header: "Incident", mono: true, cell: (i) => <Link className="text-accent underline" to={`/incidents/${i.id}`}>{i.id}</Link> },
+            { id: "service", header: "Service", mono: true, cell: (i) => i.service },
+            { id: "sev", header: "Severity", cell: (i) => <SeverityBadge severity={i.severity} /> },
+            { id: "burn", header: "Burn", numeric: true, cell: (i) => burn(i.sli!.single_window_burn) },
+            { id: "tiers", header: "Firing tiers", cell: (i) => i.sli!.tiers.filter((t) => t.firing).map((t) => t.tier).join(", ") || "none" },
+            { id: "budget", header: "Budget left", numeric: true, cell: (i) => pct(i.sli!.budget_remaining_ratio, 1) },
+          ]}
+        />
+      )}
+    </Panel>
+  );
 }

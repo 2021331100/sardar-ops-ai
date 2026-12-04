@@ -1,0 +1,637 @@
+"""Decide and Remediate use cases (R4, R5, R15): plans, approvals, execute, escalate, resume, controls.
+
+Every incident state change goes through Sagor's IncidentCommand (`transition` / `record`); this service
+never touches the incidents table. Plans, approvals, idempotency keys, cluster state and the autonomy
+policy live behind RemediationRepo (Ebratul's tables).
+
+Execute follows CONTRACTS §7: field -> identifier -> idempotency -> role/approval -> state.
+A refusal leaves the incident where it was and writes `action_refused` with the guard; a refused
+request does not use up its idempotency key, so the same request succeeds once approved.
+"""
+from __future__ import annotations
+
+import dataclasses
+from datetime import datetime, timedelta
+from typing import Any
+
+from sardar.domain.codec import to_jsonable
+from sardar.domain.errors import (
+    ApprovalMissing,
+    ControllerConflict,
+    DomainError,
+    ForbiddenRole,
+    InvalidTransition,
+    KillSwitchOn,
+    NotFound,
+    RecentHumanChange,
+    ValidationFailed,
+)
+from sardar.domain.events import DomainEvent
+from sardar.domain.events import EventType as E
+from sardar.domain.remediation.ladder import LadderBuilder
+from sardar.domain.remediation.model import ALLOW, HUMAN_HANDOFF_KINDS, REFUSE, Action, Autonomy, Plan
+from sardar.domain.remediation.policy import AutonomyPolicy, PolicyError
+from sardar.domain.remediation.ports import (
+    ApprovalRow,
+    ClusterFactory,
+    RemediationRepo,
+    RunLookup,
+    SafetyFeed,
+    SafetySnapshot,
+    StoredPlan,
+    action_result_doc,
+)
+from sardar.domain.safety.chain import GateResult, SafetyChain
+from sardar.domain.safety.config import SafetyConfig
+from sardar.domain.safety.context import ApprovalRecord, SafetyContext, args_digest
+from sardar.domain.types import ActionCommand, ActionResult, Incident, Status
+
+HUMAN_ROLES = frozenset({"sre", "platform", "service_owner", "manager"})
+AGENT_ROLE = "agent"
+EXECUTABLE_FROM = frozenset({Status.PLANNING, Status.AWAITING_APPROVAL, Status.EXECUTING})
+ESCALATABLE_FROM = frozenset({Status.PLANNING, Status.AWAITING_APPROVAL, Status.EXECUTING, Status.VERIFYING})
+
+
+class ActionBudgetExhausted(ApprovalMissing):
+    """409 like APPROVAL_MISSING; its own code until CONTRACTS §7 lists one (asked of Sagor)."""
+    code = "ACTION_BUDGET_EXHAUSTED"
+
+
+_ERRORS: dict[str, type[DomainError]] = {
+    "RECENT_HUMAN_CHANGE": RecentHumanChange,
+    "APPROVAL_MISSING": ApprovalMissing,
+    "CONTROLLER_CONFLICT": ControllerConflict,
+    "KILL_SWITCH_ON": KillSwitchOn,
+    "FORBIDDEN_ROLE": ForbiddenRole,
+    "ACTION_BUDGET_EXHAUSTED": ActionBudgetExhausted,
+}
+
+
+def gate_error(result: GateResult) -> DomainError:
+    cls = _ERRORS.get(result.error_code or "", ApprovalMissing)
+    reasons = [d for d in result.decisions if d.verdict != ALLOW]
+    detail = "; ".join(f"{d.guard}: {d.reason}" for d in reasons)
+    return cls(result.message, detail=detail)
+
+
+def plan_doc(stored: StoredPlan) -> dict:
+    doc = to_jsonable(stored.plan)
+    doc["primary_action_id"] = stored.primary_action_id
+    doc["ladder"] = stored.ladder
+    doc["sim_now"] = to_jsonable(stored.snapshot.run.sim_now)
+    return doc
+
+
+def plan_signature(plan: Plan) -> str:
+    """Same kinds, targets and args = the same plan (for max_identical_plans)."""
+    parts = sorted(args_digest(a.kind, a.target, a.args) for a in plan.actions if a.kind not in HUMAN_HANDOFF_KINDS)
+    return ",".join(parts) or "handoff-only"
+
+
+class RemediationService:
+    def __init__(self, *, command: Any, store: Any, repo: RemediationRepo, feed: SafetyFeed, runs: RunLookup,
+                 clusters: ClusterFactory, config: SafetyConfig, clock: Any) -> None:
+        self.command = command          # IncidentCommandService (Sagor)
+        self.store = store              # AuditStore + IdGenerator (Sagor)
+        self.repo = repo
+        self.feed = feed
+        self.runs = runs
+        self.clusters = clusters
+        self.config = config
+        self.clock = clock
+        self.chain = SafetyChain.from_config(config)
+
+    # ------------------------------------------------------------------ policy
+
+    def policy(self) -> AutonomyPolicy:
+        state = self.repo.load_policy() or {}
+        p = AutonomyPolicy(self.config)
+        if state.get("level"):
+            p.level = Autonomy(state["level"])
+        if "kill_switch" in state:
+            p.kill_switch_on = bool(state["kill_switch"])
+        p.incident_levels = {k: Autonomy(v) for k, v in (state.get("incident_levels") or {}).items()}
+        p.per_action = {k: Autonomy(v) for k, v in (state.get("per_action") or {}).items()}
+        p.history = list(state.get("history") or [])
+        return p
+
+    def _save_policy(self, p: AutonomyPolicy) -> None:
+        self.repo.save_policy({
+            "level": p.level.value, "kill_switch": p.kill_switch_on,
+            "incident_levels": {k: v.value for k, v in p.incident_levels.items()},
+            "per_action": {k: v.value for k, v in p.per_action.items()},
+            "history": p.history[-200:],
+        })
+
+    def _platform_event(self, type_: str, actor: str, role: str, payload: dict) -> None:
+        event = DomainEvent(id=self.store.next_id("event"), seq=None, entity_id="platform", entity_type="platform",
+                            type=type_, actor=actor, role=role, ts=self.clock.now(), payload=to_jsonable(payload),
+                            correlation_id=None)
+        self.store.append([event])
+
+    def set_autonomy(self, level: str, actor: str, role: str, reason: str, incident_id: str | None = None,
+                     action_kind: str | None = None) -> dict:
+        _require_reason(reason)
+        p = self.policy()
+        try:
+            if action_kind:
+                entry = p.set_action_level(action_kind, level, actor, role, reason, at=self.clock.now())
+            else:
+                if incident_id:
+                    self.command.get(incident_id)
+                entry = p.set_level(level, actor, role, reason, incident_id=incident_id, at=self.clock.now())
+        except PolicyError as exc:
+            raise _policy_error(exc) from None
+        self._save_policy(p)
+        if incident_id and not action_kind:
+            self.command.record(incident_id, E.AUTONOMY_CHANGED, actor, role, entry)
+        else:
+            self._platform_event(E.AUTONOMY_CHANGED, actor, role, entry)
+        return p.snapshot() | {"history": p.history[-50:]}
+
+    def set_kill_switch(self, on: bool, actor: str, role: str, reason: str) -> dict:
+        p = self.policy()
+        try:
+            entry = p.kill_switch(on, actor, role, reason, at=self.clock.now())
+        except PolicyError as exc:
+            raise _policy_error(exc) from None
+        self._save_policy(p)
+        self._platform_event(E.KILL_SWITCH_TOGGLED, actor, role, entry)
+        return p.snapshot() | {"history": p.history[-50:]}
+
+    def effective_autonomy(self, incident: Incident, p: AutonomyPolicy | None = None) -> Autonomy:
+        p = p or self.policy()
+        return p.autonomy_for(incident.id)
+
+    # ------------------------------------------------------------------ gate
+
+    def _ctx(self, snapshot: SafetySnapshot, incident: Incident, action: Action, *, actor: str, role: str,
+             p: AutonomyPolicy | None = None, via: str = "apply") -> SafetyContext:
+        p = p or self.policy()
+        row = self.repo.approval(action.id)
+        approval = None
+        if row is not None:
+            approval = ApprovalRecord(row.action_id, row.args_digest, row.state, row.approver, row.role,
+                                      row.rationale, row.decided_at)
+        return SafetyContext(
+            sim_now=snapshot.run.sim_now,
+            changes=snapshot.changes,
+            controllers=snapshot.controllers if snapshot.controllers else self.config.controllers,
+            sync_windows=snapshot.sync_windows,
+            emergency_pattern=snapshot.emergency_pattern or self.config.emergency_pattern,
+            incident_autonomy=self.effective_autonomy(incident, p),
+            kill_switch=p.kill_switch_on,
+            approval=approval,
+            actions_last_hour=self.repo.applied_since(self.clock.now() - timedelta(hours=1)),
+            actor=actor, role=role, via=via,
+        )
+
+    def gate(self, action: Action, snapshot: SafetySnapshot, incident: Incident, *, actor: str = "auto-agent",
+             role: str = AGENT_ROLE) -> GateResult:
+        """The safety chain for one action (also what Omi's agent asks before proposing a step)."""
+        ctx = self._ctx(snapshot, incident, action, actor=actor, role=role)
+        result = self.chain.evaluate(action, ctx)
+        action.gate = list(result.decisions)
+        action.requires_approval = result.requires_approval
+        if result.approved:
+            action.approval_state = "approved"
+        elif result.requires_approval and action.approval_state == "not_required":
+            action.approval_state = "pending"
+        return result
+
+    # ------------------------------------------------------------------ plans (Decide)
+
+    def propose(self, incident_id: str, actor: str = "auto-agent", role: str = AGENT_ROLE,
+                created_by: str = "rules", impact: Any = None) -> dict:
+        incident = self.command.get(incident_id)
+        if incident.attribution is None:
+            raise ValidationFailed(f"{incident_id} has no attribution yet",
+                                   detail="a plan is built from the attributed cause; attribute first")
+        if incident.status is Status.ATTRIBUTED:
+            incident = self.command.transition(incident_id, Status.PLANNING, "planning remediation", actor, role)
+        if incident.status is not Status.PLANNING:
+            raise InvalidTransition(f"Cannot plan {incident_id} in {incident.status.value}",
+                                    detail=f"current status is {incident.status.value}; plans are made in PLANNING")
+
+        run = self.runs.run(incident.run_id)
+        snapshot = self.feed.snapshot(run)
+        attempts = list(snapshot.remediation_attempts) + self._executed_attempts(incident_id)
+        p = self.policy()
+        plan_id = self.store.next_id("plan")
+        ladder = LadderBuilder(self.config, p.required_for).build(
+            incident.attribution, impact if impact is not None else incident.impact, plan_id=plan_id,
+            incident_id=incident_id, created_at=self.clock.now(), created_by=created_by,
+            previous_attempts=attempts, next_action_id=lambda: self.store.next_id("action"),
+            service=incident.service, companion_fields=same_commit_fields(snapshot, incident.attribution),
+        )
+        plan = ladder.plan
+        for action in plan.actions:
+            self.gate(action, snapshot, incident, actor=actor, role=role)
+        primary = _primary(plan)
+        stored = StoredPlan(plan, primary.id if primary else None, snapshot, ladder.as_dict())
+        self.repo.save_plan(stored)
+        self.command.record(incident_id, E.PLAN_PROPOSED, actor, role,
+                            {"plan": plan_doc(stored), "id": plan.id, "primary_action_id": stored.primary_action_id})
+        return self._route_primary(incident_id, stored, actor, role)
+
+    def _route_primary(self, incident_id: str, stored: StoredPlan, actor: str, role: str) -> dict:
+        """PLANNING -> AWAITING_APPROVAL | EXECUTING | ESCALATED, decided by the primary action's gate."""
+        plan = stored.plan
+        primary = next((a for a in plan.actions if a.id == stored.primary_action_id), None)
+        if primary is None or primary.kind in HUMAN_HANDOFF_KINDS:
+            reason = (primary.args.get("reason") if primary else None) or "no automatic step applies"
+            self._escalate(incident_id, reason, actor, role, stored=stored)
+            return {"plan": plan_doc(stored), "next": "escalated", "reason": reason}
+        refusal = next((d for d in primary.gate if d.verdict == REFUSE), None)
+        if refusal is not None:
+            reason = f"{primary.kind} refused by {refusal.guard}: {refusal.reason}"
+            self._escalate(incident_id, reason, actor, role, stored=stored, guard=refusal)
+            return {"plan": plan_doc(stored), "next": "escalated", "reason": reason}
+        if primary.requires_approval and primary.approval_state != "approved":
+            self._request_approval(incident_id, stored, primary, actor, role)
+            return {"plan": plan_doc(stored), "next": "awaiting_approval",
+                    "reason": "; ".join(d.reason for d in primary.gate if d.verdict != ALLOW)}
+        key = f"auto-{plan.id}-{primary.id}"
+        self.command.transition(
+            incident_id, Status.EXECUTING, f"{primary.kind} allowed by every guard", actor, role,
+            outbox=[{"id": f"exec-{key}", "topic": "execute_action",
+                     "payload": {"incident_id": incident_id, "plan_id": plan.id, "action_id": primary.id,
+                                 "actor": actor, "role": role, "idempotency_key": key}}],
+        )
+        return {"plan": plan_doc(stored), "next": "executing", "idempotency_key": key}
+
+    def _request_approval(self, incident_id: str, stored: StoredPlan, action: Action, actor: str, role: str,
+                          transition: bool = True) -> None:
+        now = self.clock.now()
+        self.repo.save_approval(ApprovalRow(action.id, incident_id, stored.plan.id,
+                                            args_digest(action.kind, action.target, action.args), "pending",
+                                            "", "", "", now, None))
+        holds = [d.guard for d in action.gate if d.verdict != ALLOW]
+        payload = {"action_id": action.id, "plan_id": stored.plan.id, "kind": action.kind, "target": action.target,
+                   "args": action.args, "holds": holds, "approver_roles": list(self.config.approver_roles),
+                   "timeout_at": now + timedelta(minutes=self.config.approval_timeout_minutes),
+                   "reasons": [d.reason for d in action.gate if d.verdict != ALLOW]}
+        incident = self.command.get(incident_id)
+        if transition and incident.status is Status.PLANNING:
+            self.command.transition(incident_id, Status.AWAITING_APPROVAL,
+                                    f"{action.kind} needs approval ({', '.join(holds)})", actor, role,
+                                    extra_events=[(E.APPROVAL_REQUESTED, payload)])
+        else:
+            self.command.record(incident_id, E.APPROVAL_REQUESTED, actor, role, payload)
+
+    def plans(self, incident_id: str) -> list[dict]:
+        self.command.get(incident_id)
+        out = []
+        for stored in self.repo.plans_for(incident_id):
+            doc = plan_doc(stored)
+            for a in doc["actions"]:
+                row = self.repo.approval(a["id"])
+                if row is not None:
+                    a["approval"] = to_jsonable(row)
+            out.append(doc)
+        return out
+
+    def get_plan(self, plan_id: str) -> StoredPlan:
+        stored = self.repo.get_plan(plan_id)
+        if stored is None:
+            raise NotFound(f"Plan {plan_id} not found", detail=f"no plan with id {plan_id!r}")
+        return stored
+
+    def edit(self, plan_id: str, changes: list[dict], rationale: str, actor: str, role: str) -> dict:
+        """A human edit makes a new plan (edited_from) and is recorded as a correction (plan_edited)."""
+        _require_reason(rationale)
+        if role not in HUMAN_ROLES:
+            raise ForbiddenRole(f"Role {role!r} may not edit a plan", detail="editing a plan is a human decision")
+        old = self.get_plan(plan_id)
+        incident = self.command.get(old.plan.incident_id)
+        by_id = {a.id: a for a in old.plan.actions}
+        unknown = [c.get("action_id") for c in changes if c.get("action_id") not in by_id]
+        if unknown:
+            raise NotFound(f"Action {unknown[0]} is not in {plan_id}", detail=f"plan {plan_id} has {sorted(by_id)}")
+        new_id = self.store.next_id("plan")
+        edits = {c["action_id"]: c for c in changes}
+        actions, diff = [], []
+        for a in old.plan.actions:
+            change = edits.get(a.id, {})
+            if change.get("remove"):
+                diff.append({"action_id": a.id, "removed": True})
+                continue
+            args = {**a.args, **(change.get("args") or {})}
+            new = dataclasses.replace(a, id=self.store.next_id("action"), plan_id=new_id, args=args,
+                                      requires_approval=False, approval_state="not_required", gate=[])
+            if args != a.args:
+                diff.append({"action_id": a.id, "new_action_id": new.id, "before": a.args, "after": args})
+            actions.append(new)
+        if not diff:
+            raise ValidationFailed("The edit changes nothing", detail="send new args or remove an action")
+        plan = Plan(new_id, incident.id, actions, f"{actor} ({role})", plan_id, self.clock.now())
+        for a in plan.actions:
+            self.gate(a, old.snapshot, incident, actor=actor, role=role)
+        primary = _primary(plan)
+        stored = StoredPlan(plan, primary.id if primary else None, old.snapshot, {**old.ladder, "edited": diff})
+        self.repo.save_plan(stored)
+        self.command.record(incident.id, E.PLAN_EDITED, actor, role,
+                            {"from": plan_id, "to": new_id, "diff": diff, "rationale": rationale,
+                             "correction": True})
+        self.command.record(incident.id, E.PLAN_PROPOSED, actor, role,
+                            {"plan": plan_doc(stored), "id": new_id, "primary_action_id": stored.primary_action_id})
+        incident = self.command.get(incident.id)
+        if primary is not None and primary.requires_approval and primary.approval_state != "approved" \
+                and incident.status in (Status.PLANNING, Status.AWAITING_APPROVAL):
+            self._request_approval(incident.id, stored, primary, actor, role)
+        return plan_doc(stored)
+
+    # ------------------------------------------------------------------ approvals
+
+    def decide(self, incident_id: str, action_id: str, decision: str, rationale: str, actor: str, role: str) -> dict:
+        _require_reason(rationale)
+        if role not in self.config.approver_roles:
+            raise ForbiddenRole(f"Role {role!r} may not {decision} actions",
+                                detail=f"requires role {' or '.join(self.config.approver_roles)}")
+        incident = self.command.get(incident_id)
+        stored, action = self._find_action(incident_id, action_id)
+        now = self.clock.now()
+        payload = {"action_id": action_id, "plan_id": stored.plan.id, "approver": actor, "role": role,
+                   "rationale": rationale, "args": action.args}
+        if decision == "approve":
+            self.repo.save_approval(ApprovalRow(action_id, incident_id, stored.plan.id,
+                                                args_digest(action.kind, action.target, action.args), "approved",
+                                                actor, role, rationale, self._requested_at(action_id, now), now))
+            action.approval_state = "approved"
+            self.repo.update_action(stored.plan.id, action)
+            self.command.record(incident_id, E.APPROVAL_GRANTED, actor, role, payload)
+        elif decision == "reject":
+            self._close_approval(action_id, incident_id, stored, action, "rejected", actor, role, rationale, now)
+            if incident.status is Status.AWAITING_APPROVAL:
+                self.command.transition(incident_id, Status.NEEDS_REVIEW, f"{action.kind} rejected: {rationale}",
+                                        actor, role, extra_events=[(E.APPROVAL_REJECTED, payload)])
+            else:
+                self.command.record(incident_id, E.APPROVAL_REJECTED, actor, role, payload)
+        elif decision == "escalate":
+            self._close_approval(action_id, incident_id, stored, action, "rejected", actor, role, rationale, now)
+            self._escalate(incident_id, f"escalated by {actor}: {rationale}", actor, role, stored=stored)
+        else:
+            raise ValidationFailed(f"Unknown decision {decision!r}", detail="decision must be approve | reject | escalate")
+        return {"incident": to_jsonable(self.command.get(incident_id)), "approval": to_jsonable(self.repo.approval(action_id))}
+
+    def _requested_at(self, action_id: str, default: datetime) -> datetime:
+        row = self.repo.approval(action_id)
+        return row.requested_at if row else default
+
+    def _close_approval(self, action_id, incident_id, stored, action, state, actor, role, rationale, now) -> None:
+        self.repo.save_approval(ApprovalRow(action_id, incident_id, stored.plan.id,
+                                            args_digest(action.kind, action.target, action.args), state,
+                                            actor, role, rationale, self._requested_at(action_id, now), now))
+        action.approval_state = state
+        self.repo.update_action(stored.plan.id, action)
+
+    def pending_approvals(self) -> list[dict]:
+        out = []
+        for row in self.repo.approvals("pending"):
+            stored = self.repo.get_plan(row.plan_id)
+            action = next((a for a in stored.plan.actions if a.id == row.action_id), None) if stored else None
+            out.append({**to_jsonable(row),
+                        "timeout_at": to_jsonable(row.requested_at + timedelta(minutes=self.config.approval_timeout_minutes)),
+                        "action": to_jsonable(action) if action else None})
+        return out
+
+    def check_timeouts(self, now: datetime | None = None) -> list[str]:
+        """Worker tick (Sagor): pending approvals past the timeout escalate. Never auto-approve."""
+        now = now or self.clock.now()
+        limit = timedelta(minutes=self.config.approval_timeout_minutes)
+        timed_out = []
+        for row in self.repo.approvals("pending"):
+            if row.requested_at + limit > now:
+                continue
+            stored, action = self._find_action(row.incident_id, row.action_id)
+            self._close_approval(row.action_id, row.incident_id, stored, action, "timed_out", "auto-agent",
+                                 AGENT_ROLE, "approval timed out", now)
+            payload = {"action_id": row.action_id, "plan_id": row.plan_id, "requested_at": row.requested_at,
+                       "timeout_minutes": self.config.approval_timeout_minutes,
+                       "on_timeout": self.config.approval_on_timeout}
+            incident = self.command.get(row.incident_id)
+            if incident.status in ESCALATABLE_FROM:
+                self._escalate(row.incident_id, f"approval for {row.action_id} timed out after "
+                               f"{self.config.approval_timeout_minutes} min", "auto-agent", AGENT_ROLE,
+                               stored=stored, first=(E.APPROVAL_TIMED_OUT, payload))
+            else:
+                self.command.record(row.incident_id, E.APPROVAL_TIMED_OUT, "auto-agent", AGENT_ROLE, payload)
+            timed_out.append(row.action_id)
+        return timed_out
+
+    # ------------------------------------------------------------------ execute (R5)
+
+    def execute(self, cmd: ActionCommand, *, kind: str | None = None, target: str | None = None) -> dict:
+        if cmd.role not in HUMAN_ROLES | {AGENT_ROLE}:
+            raise ValidationFailed(f"Unknown role {cmd.role!r}",
+                                   detail=f"role must be one of {sorted(HUMAN_ROLES | {AGENT_ROLE})}")
+        # 2. identifiers
+        incident = self.command.get(cmd.incident_id)
+        stored = self.get_plan(cmd.plan_id)
+        if stored.plan.incident_id != incident.id:
+            raise NotFound(f"Plan {cmd.plan_id} not found for {incident.id}",
+                           detail=f"plan {cmd.plan_id} belongs to {stored.plan.incident_id}")
+        action = next((a for a in stored.plan.actions if a.id == cmd.action_id), None)
+        if action is None:
+            raise NotFound(f"Action {cmd.action_id} not found in {cmd.plan_id}",
+                           detail=f"plan {cmd.plan_id} has {[a.id for a in stored.plan.actions]}")
+        if (kind and kind != action.kind) or (target and target != action.target):
+            raise ValidationFailed(f"{cmd.action_id} is {action.kind} on {action.target}",
+                                   detail=f"request said {kind} on {target}; the stored action is never substituted")
+        # 3. idempotency
+        replay = self._replay(cmd)
+        if replay is not None:
+            return replay
+        # 4. kill switch / role / approval
+        result = self.gate(action, stored.snapshot, incident, actor=cmd.actor, role=cmd.role)
+        if cmd.dry_run:
+            preview = self.clusters.for_run(stored.snapshot).apply(action, cmd.idempotency_key, True) \
+                if action.kind not in HUMAN_HANDOFF_KINDS else None
+            return {"outcome": "dry_run", "gate": result.as_dict(),
+                    "result": action_result_doc(preview) if preview else None}
+        if result.verdict != ALLOW:
+            blocking = result.refused_by or (result.holds[0] if result.holds else None)
+            self.command.record(incident.id, E.ACTION_REFUSED, cmd.actor, cmd.role, {
+                "action_id": action.id, "plan_id": stored.plan.id, "kind": action.kind, "target": action.target,
+                "idempotency_key": cmd.idempotency_key, "guard": blocking.guard if blocking else "approval",
+                "error": result.error_code, "message": result.message, "gate": result.as_dict()["decisions"],
+                "status": incident.status.value,
+            })
+            raise gate_error(result)
+        # 5. state
+        allowed_from = ESCALATABLE_FROM if action.kind in HUMAN_HANDOFF_KINDS else EXECUTABLE_FROM
+        if incident.status not in allowed_from:
+            raise InvalidTransition(f"Cannot run {action.kind} while {incident.id} is {incident.status.value}",
+                                    detail=f"current status is {incident.status.value}; actions run from "
+                                           f"{', '.join(sorted(s.value for s in allowed_from))}")
+        if not self.repo.claim_key(cmd.idempotency_key, action.id, incident.id, self.clock.now()):
+            replay = self._replay(cmd, wait=True)
+            if replay is not None:
+                return replay
+            raise ValidationFailed("Idempotency key is in use", detail="another request with this key is running")
+        try:
+            return self._apply(cmd, incident, stored, action)
+        except BaseException:
+            if (row := self.repo.get_key(cmd.idempotency_key)) is not None and row.state == "claimed":
+                self.repo.release_key(cmd.idempotency_key)
+            raise
+
+    def _replay(self, cmd: ActionCommand, wait: bool = False) -> dict | None:
+        row = self.repo.get_key(cmd.idempotency_key)
+        if row is None or row.state != "done":
+            return None
+        if row.action_id != cmd.action_id:
+            raise ValidationFailed(f"Idempotency key {cmd.idempotency_key!r} was used for {row.action_id}",
+                                   detail="a key names one action; use a new key for a different action")
+        self.command.record(row.incident_id, E.ACTION_REPLAYED, cmd.actor, cmd.role, {
+            "action_id": row.action_id, "idempotency_key": cmd.idempotency_key,
+            "original_event_id": row.first_event_id, "original": row.result,
+        })
+        return {"outcome": "replayed", "original": row.result, "original_event_id": row.first_event_id,
+                "message": "Replayed, no additional effect"}
+
+    def _apply(self, cmd: ActionCommand, incident: Incident, stored: StoredPlan, action: Action) -> dict:
+        if action.kind in HUMAN_HANDOFF_KINDS:
+            reason = action.args.get("reason") or action.args.get("question") or "escalated by plan"
+            self._escalate(incident.id, reason, cmd.actor, cmd.role, stored=stored)
+            result = ActionResult(action.id, "applied", {"status": incident.status.value},
+                                  {"status": Status.ESCALATED.value}, f"incident escalated: {reason}", None)
+            self.repo.finish_key(cmd.idempotency_key, action_result_doc(result), self._last_event_id(incident.id))
+            return {"outcome": "applied", "result": action_result_doc(result)}
+
+        cluster = self.clusters.for_run(stored.snapshot)
+        result: ActionResult = cluster.apply(action, cmd.idempotency_key, False)
+        doc = {**action_result_doc(result), "idempotency_key": cmd.idempotency_key, "plan_id": stored.plan.id,
+               "kind": action.kind, "target": action.target, "args": action.args, "actor": cmd.actor,
+               "role": cmd.role, "at": self.clock.now()}
+        if result.outcome != "applied":
+            self.command.record(incident.id, E.ACTION_FAILED, cmd.actor, cmd.role, doc)
+            self.repo.finish_key(cmd.idempotency_key, to_jsonable(doc), self._last_event_id(incident.id))
+            self._escalate(incident.id, f"{action.kind} failed: {result.message}", cmd.actor, cmd.role, stored=stored)
+            return {"outcome": "failed", "result": to_jsonable(doc)}
+
+        if incident.status is not Status.EXECUTING:
+            self.command.transition(incident.id, Status.EXECUTING, f"{action.kind} approved and running",
+                                    cmd.actor, cmd.role)
+        self.command.record(incident.id, E.ACTION_EXECUTED, cmd.actor, cmd.role, doc)
+        first_event = self._last_event_id(incident.id)
+        self.repo.finish_key(cmd.idempotency_key, to_jsonable(doc), first_event)
+        self.command.transition(incident.id, Status.VERIFYING, f"{action.kind} applied; verifying recovery",
+                                cmd.actor, cmd.role,
+                                outbox=[{"id": f"verify-{cmd.idempotency_key}", "topic": "verify",
+                                         "payload": {"incident_id": incident.id, "plan_id": stored.plan.id}}])
+        return {"outcome": "applied", "result": to_jsonable(doc), "event_id": first_event}
+
+    def handle_execute_job(self, payload: dict) -> dict:
+        """Outbox job `execute_action` (Sagor's worker): the automatic path after an all-allow plan."""
+        cmd = ActionCommand(payload["incident_id"], payload["plan_id"], payload["action_id"],
+                            payload.get("actor", "auto-agent"), payload.get("role", AGENT_ROLE),
+                            payload["idempotency_key"])
+        try:
+            return self.execute(cmd)
+        except DomainError as exc:          # refused at run time (kill switch flipped since planning, ...)
+            incident = self.command.get(cmd.incident_id)
+            if incident.status in ESCALATABLE_FROM:
+                self._escalate(cmd.incident_id, f"automatic step stopped: {exc.message}", cmd.actor, cmd.role)
+            return {"outcome": "refused", "error": exc.code, "message": exc.message}
+
+    # ------------------------------------------------------------------ escalate / resume
+
+    def evidence_bundle(self, incident_id: str, stored: StoredPlan | None = None) -> dict:
+        incident = self.command.get(incident_id)
+        history = self.store.history(incident_id) if hasattr(self.store, "history") else []
+        verifications = [e.payload for e in history if e.type in (E.RECOVERY_VERIFIED, E.VERIFICATION_FAILED)]
+        return {
+            "attribution": to_jsonable(incident.attribution), "impact": to_jsonable(incident.impact),
+            "plan": plan_doc(stored) if stored else None,
+            "plans": [s.plan.id for s in self.repo.plans_for(incident_id)],
+            "actions": [{"key": k.key, "action_id": k.action_id, "state": k.state, "result": k.result}
+                        for k in self.repo.keys_for(incident_id)],
+            "verifications": verifications,
+            "trajectory": f"/api/incidents/{incident_id}/trajectory",
+            "history": f"/api/history/{incident_id}",
+        }
+
+    def _escalate(self, incident_id: str, reason: str, actor: str, role: str, *, stored: StoredPlan | None = None,
+                  guard: Any = None, first: tuple[str, dict] | None = None) -> None:
+        incident = self.command.get(incident_id)
+        if incident.status is Status.ESCALATED:
+            return
+        bundle = self.evidence_bundle(incident_id, stored)
+        payload = {"reason": reason, "evidence_bundle": bundle}
+        if guard is not None:
+            payload["guard"] = {"guard": guard.guard, "reason": guard.reason, "detail": guard.detail}
+        extra = ([first] if first else []) + [(E.INCIDENT_ESCALATED, payload)]
+        if incident.status in ESCALATABLE_FROM:
+            self.command.transition(incident_id, Status.ESCALATED, reason, actor, role, extra_events=extra)
+        else:
+            for type_, p in extra:
+                self.command.record(incident_id, type_, actor, role, p)
+
+    def resume(self, incident_id: str, reason: str, actor: str, role: str) -> dict:
+        _require_reason(reason)
+        if role not in HUMAN_ROLES:
+            raise ForbiddenRole(f"Role {role!r} may not resume an incident", detail="resume is a human decision")
+        incident = self.command.get(incident_id)
+        history = self.store.history(incident_id) if hasattr(self.store, "history") else []
+        last = next((e.payload.get("reason") for e in reversed(history) if e.type == E.INCIDENT_ESCALATED), None)
+        self.command.transition(incident_id, Status.PLANNING, reason, actor, role,
+                                payload={"escalation_reason": last, "resumed_from": incident.status.value})
+        return to_jsonable(self.command.get(incident_id))
+
+    # ------------------------------------------------------------------ helpers
+
+    def _find_action(self, incident_id: str, action_id: str) -> tuple[StoredPlan, Action]:
+        for stored in reversed(self.repo.plans_for(incident_id)):
+            for a in stored.plan.actions:
+                if a.id == action_id:
+                    return stored, a
+        raise NotFound(f"Action {action_id} not found for {incident_id}",
+                       detail=f"no plan of {incident_id} has action {action_id!r}")
+
+    def _executed_attempts(self, incident_id: str) -> list[dict]:
+        out = []
+        for k in self.repo.keys_for(incident_id):
+            r = k.result or {}
+            if k.state == "done" and r.get("outcome") == "applied" and r.get("kind") == "roll_back":
+                out.append({"action": "roll_back", "target": r.get("target"),
+                            "applied_value": (r.get("args") or {}).get("to_value"), "at": r.get("at"),
+                            "note": "applied earlier in this incident and did not verify"})
+        return out
+
+    def _last_event_id(self, incident_id: str) -> str | None:
+        if not hasattr(self.store, "history"):
+            return None
+        events = self.store.history(incident_id)
+        return events[-1].id if events else None
+
+
+def same_commit_fields(snapshot: SafetySnapshot, attribution: Any) -> list[dict]:
+    """Other fields the causing commit changed on the same object (the corrected A/F/G readings change two)."""
+    cause = getattr(attribution, "cause", None)
+    if cause is None:
+        return []
+    by_id = {c.id: c for c in snapshot.changes}
+    origin = by_id.get(getattr(cause, "change_event_id", None) or "")
+    if origin is None or not origin.sha:
+        return []
+    return [{"field": c.field, "previous": c.previous, "current": c.current, "change_event_id": c.id}
+            for c in snapshot.changes
+            if c.sha == origin.sha and c.source == origin.source and c.field
+            and (c.object_kind, c.object_name) == (origin.object_kind, origin.object_name)]
+
+
+def _primary(plan: Plan) -> Action | None:
+    """The step that removes the cause (roll_back) if the plan has one, else the lowest rung."""
+    roll = next((a for a in plan.actions if a.kind == "roll_back"), None)
+    return roll or (plan.actions[0] if plan.actions else None)
+
+
+def _require_reason(reason: str | None) -> None:
+    if not reason or not reason.strip():
+        raise ValidationFailed("A reason is required", detail="every decision is recorded with why")
+
+
+def _policy_error(exc: PolicyError) -> DomainError:
+    cls = {"FORBIDDEN_ROLE": ForbiddenRole}.get(exc.code, ValidationFailed)
+    return cls(exc.message, detail="only platform or sre can raise autonomy or turn the kill switch off")
