@@ -8,7 +8,7 @@ The labels follow the rules at the top of [EVIDENCE.md](../EVIDENCE.md): **imple
 
 | Item | Value |
 |---|---|
-| Commit | `421bfe4` (branch `omi/agent`) |
+| Commit | `977480c` (branch `omi/agent`, main with Milon's replay hand-off merged) |
 | OS | Windows 11, Git Bash |
 | Python | 3.13.1 |
 | Database | SQLite (WAL). Each fixture set and each section runs on its own temporary file. |
@@ -46,6 +46,7 @@ Section 1 of the raw output: one line per scenario, on the shipped set and on se
 | A | availability | attributed | `DestinationRule/ledger-service` maxConnections 200 -> 20 | 5/5 | measured |
 | B | canary | attributed | the canary rollout, `ledger-service-canary` version v41 -> v42; the stable subset and the service are not failing | 3/3 | measured |
 | E | pod | declined | the failing replica is named (CrashLoopBackOff); the service and every configuration change are ruled out | 2/2 | measured |
+| H | availability | attributed | the earlier remediation: `DestinationRule/ledger-service` maxConnections 20 -> 0 (source `remediation`). The upstream's own log rejects the value it set, so repeating that step cannot help. | 5/5 | measured |
 | I | availability | attributed | http1MaxPendingRequests 1024 -> 10, ranked above the second change by its signal | 22/22 | measured |
 | J | merchant | attributed | maxConnections 200 -> 60, by mechanism and timing; the limit on a service payments-api does not call, and the recent commit, are ruled out | 6/6 | measured |
 | K | availability | needs_choice | the correlated changes outside Git; a human chooses | 22/22 | measured |
@@ -87,6 +88,6 @@ Section 5 of the raw output. When Loki and Tempo are unreachable, the shared cir
 
 ## Known gaps
 
-- **H in a replay.** The attribution names a remediation whose value the upstream's own log rejects (`test_anomaly_scope.py`, organizer and seed 7). In a replay, though, H is still declined, because the replay hands only the change records to `store_changes`, without the fixture context that holds the remediation attempt (`adapters/ingest/replay.py`, Milon). `store_changes` already accepts the whole payload. **Label:** implemented; the replay hand-off is proposed.
+- **H in a replay (closed).** The replay now hands the fixture context to `store_changes` (`adapters/ingest/replay.py`, Milon, PR #50), so the remediation attempt is ingested as a change. On replay, H is attributed to that remediation (`maxConnections 20 -> 0`, source `remediation`), and all 5 cited evidence ids open, on the organizer set and on seed 7 (section 1 of the raw output). **Label:** measured.
 - **J's cause is not confirmed by a counter.** It is named by mechanism and timing, and the attribution says so in its unknowns. A human confirms it.
 - **A live LLM run** is not part of this raw output: it needs the key on the VPS. The same verdicts are expected, because the model never decides them (AI.md).
