@@ -5,7 +5,7 @@ BIN     := $(VENV)/bin
 DB      ?= data/sardar.db
 export PYTHONPATH := backend/src
 
-.PHONY: setup venv fixtures migrate api api-8001 api-8002 worker lb web test lint gen-api reset kill-8001 kill-worker chaos-db-lock test-chaos
+.PHONY: setup venv fixtures migrate api api-8001 api-8002 worker lb web test lint gen-api reset kill-8001 kill-worker chaos-db-lock test-chaos measure-latency
 
 setup: venv fixtures migrate  ## venv + deps + fixtures + migrations (+ npm install when frontend/ exists)
 	@if [ -f frontend/package.json ]; then cd frontend && npm install; fi
@@ -65,3 +65,6 @@ chaos-db-lock:  ## fail-closed demo (14C): hold the DB write lock; writes get DE
 
 test-chaos:  ## real-process drills: worker killed mid-job, store lock, missing migrations
 	cd backend && .venv/bin/pytest tests/core/test_chaos.py -v
+
+measure-latency:  ## own SLO evidence: client-side p50/p95/p99 of GET /api/incidents (URL=, C=, SECS=)
+	$(BIN)/python infra/measure_latency.py --url $(or $(URL),http://localhost:8080/api/incidents) --concurrency $(or $(C),8) --seconds $(or $(SECS),30)
