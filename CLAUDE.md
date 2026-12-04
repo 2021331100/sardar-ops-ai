@@ -22,7 +22,7 @@ Collect → Observe → Correlate → Attribute → Decide → Remediate → Ver
 1. ব্যবহারকারীকে জিজ্ঞেস করো তিনি কে (Sagor / Milon / Omi / Ebratul), যদি না বলে থাকেন। তারপর তার `<নাম>.md` পুরো পড়ো।
 2. `CONTRACTS.md` পুরো পড়ো। Type, port, event আর route-এর নাম হুবহু সেখান থেকে নাও।
 3. শুধু সেই ব্যক্তির ownership-এর ফাইল এডিট করো (CONTRACTS.md §২)। অন্যের ফাইলে পরিবর্তন লাগলে কোড না বদলে ব্যবহারকারীকে বলো কাকে কী জানাতে হবে।
-4. নিজের branch-এ কাজ (`sagor/core`, `milon/observe`, `omi/agent`, `ebratul/remediate`)। Commit ছোট ও অর্থবহ।
+4. নিজের branch-এ কাজ (`sagor/core`, `milon/observe`, `omi/agent`, `ebratul/remediate`)। Commit ছোট ও অর্থবহ। **Commit message বা PR description-এ Claude-এর নাম, `Co-Authored-By` লাইন বা "Generated with Claude Code" জাতীয় কিছু দেবে না।** `main`-এ সরাসরি push নয়।
 5. Record ID বা scenario letter-এর ওপর ভিত্তি করে কোনো ফলাফল **hard-code করবে না**। Judges অন্য seed দিয়ে fixture বানাবে।
 6. `sardar/domain/**` শুধু standard library import করবে।
 7. UI: শুধু `frontend/src/ui` component। Gradient, emoji, glassmorphism, "AI ✨" ব্যাজ বা বানানো confidence % নয় (PLAN.md §৫)।
