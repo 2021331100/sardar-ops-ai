@@ -90,13 +90,10 @@ def test_O_fresh_seed_also_gives_one_incident(client):
     assert_one_storm_incident(client, run_id)
 
 
-@pytest.mark.xfail(
-    reason="needs evidence ingest on replay (adapters/logs/evidence.py: ingest_evidence is not called by the "
-    "scenario loader yet), so attribution has no spans or logs and declines",
-    strict=False,
-)
-def test_O_storm_has_one_upstream_cause(client):
-    run_id = replay(client)
+@pytest.mark.parametrize("seed", [None, 7])
+def test_O_storm_has_one_upstream_cause(client, seed):
+    # replay stores the run's logs, spans and changes, so the storm gets one attributed upstream cause
+    run_id = replay(client, seed=seed)
     inc = assert_one_storm_incident(client, run_id)
     attribution = client.get(f"/api/incidents/{inc['id']}/attribution").json()
     assert attribution["verdict"] == "attributed"
