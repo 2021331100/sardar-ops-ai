@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import FIXTURES, load_run
+
 from sardar.domain.impact.assess import assess_impact, parse_impact_spec
 from sardar.domain.slo.evaluate import evaluate_requests
 from sardar.domain.slo.longrun import LongEvaluator, parse_long_slis

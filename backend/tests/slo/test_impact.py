@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import pytest
 from conftest import load_run
+
 from sardar.domain.impact.assess import assess_impact, parse_impact_spec
 from sardar.domain.impact.graph import DependencyGraph
 from sardar.domain.impact.severity import decide_severity

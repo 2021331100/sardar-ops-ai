@@ -5,6 +5,7 @@ import copy
 
 import pytest
 from conftest import FIXTURES, load_run
+
 from sardar.domain.slo.config import parse_slo_config
 from sardar.domain.slo.evaluate import evaluate_requests
 

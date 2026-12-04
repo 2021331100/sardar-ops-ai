@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+
 from sardar.domain.slo.budget import error_budget
 from sardar.domain.slo.burn import parse_duration, window_burn
 from sardar.domain.slo.config import ExclusionSpec, SloConfigError, parse_slo_config

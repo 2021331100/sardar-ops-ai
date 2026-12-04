@@ -6,6 +6,7 @@ from datetime import timedelta
 
 import pytest
 from conftest import FIXTURES
+
 from sardar.adapters.ingest.fixture_loader import FixtureLoader
 from sardar.adapters.metrics.fixture_metrics import FixtureMetrics, UnknownRun
 from sardar.domain.slo.counters import increases
