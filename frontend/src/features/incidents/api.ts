@@ -29,6 +29,7 @@ export interface IncidentDoc {
     error_rate: number;
     objective: number;
     page: boolean;
+    budget_total: number;
     budget_remaining_ratio: number;
     single_window_burn: number;
   } | null;
