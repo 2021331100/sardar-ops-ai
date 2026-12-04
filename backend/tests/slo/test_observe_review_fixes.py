@@ -108,6 +108,45 @@ def test_counters_come_from_prometheus_with_the_stored_timeline(env, prom):
     assert all(q.startswith("last_over_time(") for q in prom.queries)
 
 
+class BackfilledProm:
+    """A Prometheus that holds one counter the way the pack's counters_to_openmetrics.py backfills
+    it: point i at window.start + i*step, a scrape-gap point simply absent. Range selectors include
+    both ends, as in Prometheus 2.x."""
+
+    def __init__(self, values: tuple, start: float, step: int):
+        self.samples = {int(start) + i * step: v for i, v in enumerate(values) if v is not None}
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        q = request.url.params["query"]
+        rng = int(q.rsplit("[", 1)[1].split("s]")[0])
+        lo, hi, step = (int(float(request.url.params[k])) for k in ("start", "end", "step"))
+        values = []
+        for t in range(lo, hi + 1, step):
+            inside = [ts for ts in self.samples if t - rng <= ts <= t]
+            if inside:
+                values.append([t, str(self.samples[max(inside)])])
+        return httpx.Response(200, json={"status": "success", "data": {"resultType": "matrix",
+                                                                       "result": [{"metric": {}, "values": values}]}})
+
+
+def test_backfilled_counters_match_the_store_point_for_point_and_keep_gaps(env, monkeypatch):
+    """Live R7 run: every value came back one step late and the scrape gap was filled, because the
+    Timeline stamps point i one step after the backfill does and `[60s]` reached the previous sample."""
+    replay, observe, _ = env
+    run_id = replay.replay("I", seed=None, reading="corrected", actor="sre-demo", role="sre")["id"]
+    timeline, stored = observe.counters(run_id)
+    series = next(s for s in stored if None in s.values)                 # one with a scrape gap
+    fake = BackfilledProm(series.values, timeline.start.timestamp(), timeline.step_seconds)
+    adapter = PrometheusMetrics("http://prom:9090", None,
+                                breaker=CircuitBreaker("metrics.prometheus.backfill", failure_threshold=1, reset_seconds=30),
+                                client=httpx.Client(transport=httpx.MockTransport(fake)))
+    monkeypatch.setattr(factory, "metrics_query", lambda choice, obs: adapter if choice == "prometheus" else obs)
+
+    _, got = SelectedObserveSource(observe, choice="prometheus").counters(run_id)
+    same = next(g for g in got if g.name == series.name and g.labels == series.labels)
+    assert same.values == series.values
+
+
 def test_prometheus_outage_fails_over_to_the_store(env, prom):
     replay, observe, _ = env
     run_id = replay.replay("A", seed=None, reading="corrected", actor="sre-demo", role="sre")["id"]
@@ -363,3 +402,31 @@ def test_get_scenarios_with_an_ungenerated_seed_lists_the_shipped_index(tmp_path
     finally:
         config.settings.cache_clear()
 
+
+
+def test_a_collector_outage_is_labelled_degraded_while_reads_keep_answering(env, monkeypatch):
+    """R7 fault 3, live run: with the Collector stopped Prometheus still answers from what it holds,
+    so no read failed over and nothing said degraded. The `up` check must label it."""
+    import json
+
+    from sardar.app.routers import platform
+
+    def up(value: str):
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.url.params["query"] == 'up{job="otel-collector"}'
+            return httpx.Response(200, json={"status": "success", "data": {"resultType": "vector", "result": [
+                {"metric": {"job": "otel-collector"}, "value": [0, value]}]}})
+        return PrometheusMetrics("http://prom:9090", None,
+                                 breaker=CircuitBreaker("metrics.prometheus.up", failure_threshold=3, reset_seconds=30),
+                                 client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+    monkeypatch.setattr(factory, "selected_metrics_choice", lambda: "prometheus")
+    for value, labelled in (("0", True), ("1", False)):
+        monkeypatch.setattr(factory, "_status_client", lambda url, v=value: up(v))
+        degraded = json.loads(platform.ready().body)["degraded"]
+        assert (factory.COLLECTOR_DEGRADED in degraded) is labelled
+        assert platform.platform_status()["metrics_port"]["state"] == ("ok" if not labelled else
+                                                                       "degraded: collector unavailable")
+
+    monkeypatch.setattr(factory, "selected_metrics_choice", lambda: "fixture")
+    assert factory.metrics_status() is None

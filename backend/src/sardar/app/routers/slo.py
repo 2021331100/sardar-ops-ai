@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from sardar.adapters.ingest.observe_store import ObserveStore
 from sardar.adapters.ingest.replay import active_slo_config, observe_config
-from sardar.adapters.metrics.factory import SelectedObserveSource
+from sardar.adapters.metrics.factory import SelectedObserveSource, metrics_status
 from sardar.app.config import settings
 from sardar.app.deps import incident_command, store
 from sardar.domain.codec import to_jsonable
@@ -333,9 +333,14 @@ def service_report(service: str, run_id: str | None = None) -> dict:
     window = next((observation_doc(o) for o in evaluate_run(doc, cfg, source)
                    if o.evaluation.service == service), None)
     long_window = long_window_doc(doc["id"], cfg, source)
+    health = metrics_status()
+    served_by = source.answered_by()
+    if health and health["state"] != "ok" and served_by == "prometheus":
+        # Prometheus answered from what it already holds; samples after the outage began are missing
+        served_by = f"prometheus ({health['state']})"
     return {"service": service, "run_id": doc["id"], "scenario": doc["scenario"], "part": doc["part"],
             "config_version": cfg.slo.version, "window": window, "long_window": long_window,
-            "metrics_port": source.choice(), "metrics_served_by": source.answered_by()}
+            "metrics_port": source.choice(), "metrics_served_by": served_by, "metrics_status": health}
 
 
 @router.get("/incidents/{incident_id}/impact")

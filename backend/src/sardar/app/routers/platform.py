@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
+from sardar.adapters.metrics.factory import COLLECTOR_DEGRADED, metrics_status
 from sardar.adapters.resilience import breaker_snapshots
 from sardar.adapters.store.migrate import pending
 from sardar.app import platform_ops, telemetry
@@ -69,13 +70,23 @@ def _worker_and_queue(db_ok: bool) -> tuple[dict, dict]:
     return worker, s.queue_stats()
 
 
-def _degraded(writable: bool, worker: dict, breakers: list[dict]) -> list[str]:
+def _metrics_port() -> dict | None:
+    """Selected metrics port health (R7); a broken adapters.yaml must not break the probe."""
+    try:
+        return metrics_status()
+    except Exception as exc:
+        return {"state": "unknown", "reason": str(exc)}
+
+
+def _degraded(writable: bool, worker: dict, breakers: list[dict], metrics: dict | None = None) -> list[str]:
     out = []
     if not writable:
         out.append("store_read_only")
     if not worker.get("alive"):
         out.append("worker")
     out += [b["name"] for b in breakers if b["state"] != "closed"]
+    if metrics and metrics.get("state") not in ("ok", "unknown"):
+        out.append(COLLECTOR_DEGRADED)
     return out
 
 
@@ -88,7 +99,7 @@ def ready() -> JSONResponse:
         "ready": readable,
         "instance": settings().instance,
         "checks": {"db": db, "worker": "alive" if worker.get("alive") else worker.get("reason", "down")},
-        "degraded": _degraded(writable, worker, breakers),
+        "degraded": _degraded(writable, worker, breakers, _metrics_port()),
         "read_only": readable and not writable,
     }
     return JSONResponse(status_code=200 if readable else 503, content=body)
@@ -99,12 +110,14 @@ def platform_status() -> dict:
     readable, writable, db = _db_check()
     worker, queue = _worker_and_queue(readable)
     breakers = breaker_snapshots()
+    metrics_port = _metrics_port()
     return {
         "instance": settings().instance,
         "db": db,
         "ready": readable,
         "read_only": readable and not writable,
-        "degraded": _degraded(writable, worker, breakers),
+        "degraded": _degraded(writable, worker, breakers, metrics_port),
+        "metrics_port": metrics_port,
         "adapters": adapter_choices(),
         "fixture_reading": fixture_reading(),
         "worker": worker,

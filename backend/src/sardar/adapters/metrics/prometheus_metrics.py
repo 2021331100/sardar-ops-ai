@@ -136,11 +136,15 @@ class PrometheusMetrics:
     def counter_values(self, name: str, labels: dict[str, str], first: datetime, step_seconds: int,
                        points: int) -> tuple[float | None, ...]:
         """One value per timeline point (the raw cumulative value, so the evaluator still sees
-        counter resets). ``last_over_time`` over one step keeps a scrape gap as ``None`` instead
-        of the five-minute lookback filling it with the previous value."""
+        counter resets). ``first`` is the timestamp of point 0 in Prometheus.
+
+        ``last_over_time`` over one step keeps a scrape gap as ``None`` instead of the five-minute
+        lookback filling it with the previous value. The range is one second shorter than the step:
+        Prometheus 2.x ranges include both ends, so ``[60s]`` at a gap would still pick up the
+        sample one step earlier and hide the gap."""
         last = first + timedelta(seconds=step_seconds * (points - 1))
         data = self._get("/api/v1/query_range", {
-            "query": f"last_over_time({name}{selector(labels)}[{step_seconds}s])",
+            "query": f"last_over_time({name}{selector(labels)}[{max(1, step_seconds - 1)}s])",
             "start": first.timestamp(), "end": last.timestamp(), "step": step_seconds,
         })
         got: dict[int, float | None] = {}

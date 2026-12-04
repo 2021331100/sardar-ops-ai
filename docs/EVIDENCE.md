@@ -109,7 +109,22 @@ Limitations:
   - Run facts and request observations always come from the replayed store, because Prometheus has no per-request records.
   - If Prometheus cannot answer, the store's values are served instead. The report then shows `metrics_served_by: fixture (failover: …)`, and the open breaker shows in `/ready`.
   - Tests: `tests/slo/test_observe_review_fixes.py` (the swap, counters from Prometheus, failover). Label: implemented. Before this fix (issue #21) the setting was accepted but had no effect.
-- **Not run against the real stack:** this run did not use `pset_final/stack` because Docker Desktop was not running on the test machine. Label for a live run: **proposed** (not yet measured).
+- **Live run against the real stack (5 Dec 2026). Label: measured.**
+  - **Environment:** a Windows 11 laptop with Docker Desktop. Only `otel-collector` and `prometheus` from `pset_final/stack` were started, with `docker compose up -d --no-deps otel-collector prometheus`. Loki, Tempo and Grafana were not started because the machine had about 2.7 GB of free RAM.
+  - **Data:** scenario I's 72 h counters were converted with the pack's `counters_to_openmetrics.py` and backfilled with `promtool tsdb create-blocks-from openmetrics`. The SLO report used run RUN-0001 (scenario I), with `ports.metrics` switched between `fixture` and `prometheus`.
+  - **Swap:** the first live comparison found 477 values that differed between the two adapters. They came from two bugs:
+    - The backfill stamps point i at `window.start + i*step`, but the adapter queried from `time_of(0) = start + step`, so every value came back one step late.
+    - Prometheus 2.x range selectors include both ends, so `[60s]` reached the previous sample and filled the scrape gaps.
+  - **Fix:** query from `timeline.start` with a `[step-1 s]` range. The regression test is `test_backfilled_counters_match_the_store_point_for_point_and_keep_gaps`. After the fix the `payments-api` long-window report shows **0 differences** between the two adapters, including the gaps (`None`).
+  - **Fault 3 (`collector_outage.sh 90`):**
+    - **Before the outage:** the report returned 200 with `metrics_served_by: prometheus`, and `/ready` showed no `metrics_collector`.
+    - **During the outage** (probes at +34 s and +71 s): every request returned 200. The report was labelled `metrics_served_by: prometheus (degraded: collector unavailable)` and `/ready` and `/platform/status` listed `degraded: [..., "metrics_collector"]`. The long-window answer was unchanged.
+    - **After the Collector came back** (within about one scrape interval): the label cleared. Four more probes over the next two minutes gave the same answer as before the outage, and the fixture-vs-Prometheus diff stayed at 0 differences, so nothing was double counted.
+  - **Found by the live run:** during the outage Prometheus keeps answering with what it already holds, so no read failed and nothing said degraded. The `up{job="otel-collector"}` check (`factory.metrics_status()`) is now surfaced in `/ready`, in `/platform/status` (`metrics_port`) and in the SLO report (`metrics_status`). The test is `test_a_collector_outage_is_labelled_degraded_while_reads_keep_answering`.
+  - **Limitations:**
+    - The data is a backfill, not live OTLP traffic from a running mesh, so the Collector outage did not drop any new samples here.
+    - The UI banner currently names the state `metrics_collector` in its generic "Circuit open" line.
+    - The fault was not run on the VPS.
 
 ## Simulated post-remediation telemetry
 
@@ -134,5 +149,5 @@ Limitation: the error rates in the generated window come from the fixture's inci
 
 ## Not yet covered by Milon's part
 
-- A live Prometheus / OTel Collector run (R7 fault: `collector_outage.sh 90`). Status: proposed.
+- R7 with Loki, Tempo and Grafana, and with live OTLP traffic instead of a backfill. Status: proposed.
 - The other owners' lines (attribution, remediation, verify, platform reliability) belong in their own sections of this file.

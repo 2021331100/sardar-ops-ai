@@ -54,6 +54,28 @@ def metrics_query(choice: str, observe: ObserveStore):
     raise ValueError(f"unknown metrics adapter {choice!r} (fixture | prometheus)")
 
 
+COLLECTOR_DEGRADED = "metrics_collector"
+
+
+def metrics_status() -> dict[str, Any] | None:
+    """Health of the selected metrics port; None when the port is ``fixture`` (nothing to check).
+
+    With ``prometheus`` this asks Prometheus whether it still scrapes the OTel Collector
+    (``up{job="otel-collector"}``). During a Collector outage Prometheus keeps answering
+    with what it already holds, so reads succeed; this is what labels the degraded mode
+    (R7: "stay up in a labelled degraded mode"). Never raises.
+    """
+    if selected_metrics_choice() != "prometheus":
+        return None
+    url = os.environ.get("SARDAR_PROMETHEUS_URL", "http://localhost:9090")
+    return _status_client(url).status()
+
+
+@lru_cache(maxsize=4)
+def _status_client(url: str) -> PrometheusMetrics:
+    return PrometheusMetrics(url, None)
+
+
 def selected_metrics_choice() -> str:
     choice = str((load_yaml("adapters").get("ports") or {}).get("metrics", "fixture"))
     if choice not in CHOICES:
@@ -128,8 +150,11 @@ class SelectedObserveSource:
             self.served_by = "fixture"
             return stored
         timeline, series = stored
+        # Point i of a 72 h series is stamped window.start + i*step in Prometheus (the pack's
+        # counters_to_openmetrics.py backfill); the Timeline places it one step later, at the end of
+        # its minute. Ask Prometheus at the fixture's own timestamps, or every value is one step off.
         try:
-            out = [replace(s, values=prom.counter_values(s.name, s.labels, timeline.time_of(0),
+            out = [replace(s, values=prom.counter_values(s.name, s.labels, timeline.start,
                                                          timeline.step_seconds, timeline.points))
                    for s in series]
         except MetricsUnavailable as exc:
