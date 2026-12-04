@@ -44,10 +44,17 @@ import {
 const SIM_NOW = "2026-12-03T02:23:00+06:00";
 
 const tokenGroups: Array<{ name: string; tokens: string[] }> = [
-  { name: "Surface", tokens: ["bg", "surface", "surface-2", "border", "border-strong"] },
+  { name: "Surface", tokens: ["bg", "surface", "surface-2", "surface-3", "border", "border-strong"] },
   { name: "Text", tokens: ["text", "text-2", "text-3"] },
-  { name: "Accent", tokens: ["accent", "accent-hover", "accent-soft"] },
-  { name: "Meaning", tokens: ["sev1", "sev1-soft", "sev2", "sev2-soft", "sev3", "sev3-soft", "ok", "ok-soft", "info", "info-soft"] },
+  { name: "Accent", tokens: ["accent", "accent-hover", "accent-soft", "accent-border"] },
+  { name: "Navigation rail", tokens: ["nav-bg", "nav-surface", "nav-border", "nav-text", "nav-text-strong", "nav-accent"] },
+  {
+    name: "Meaning",
+    tokens: [
+      "sev1", "sev1-soft", "sev1-border", "sev2", "sev2-soft", "sev2-border", "sev3", "sev3-soft", "sev3-border",
+      "ok", "ok-soft", "ok-border", "info", "info-soft", "info-border",
+    ],
+  },
 ];
 
 const statuses: StatusValue[] = [
@@ -318,7 +325,7 @@ export default function UiPreview() {
 
         <Section title="Panel, KeyValue, Stat">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-[2fr_3fr]">
-            <Panel title="Attributed cause" description="unconfirmed">
+            <Panel title="Attributed cause" description="unconfirmed · tone=accent" tone="accent">
               <KeyValue
                 items={[
                   { label: "Object", value: "DestinationRule/ledger-service", mono: true },
@@ -331,10 +338,10 @@ export default function UiPreview() {
                 ]}
               />
             </Panel>
-            <Panel title="gateway-edge · availability" description="objective 99.9% · 30 d">
+            <Panel title="gateway-edge · availability" description="objective 99.9% · 30 d · tone=sev1" tone="sev1">
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <Stat label="User-visible SLI" value="85.80" unit="%" hint="4,260 / 30,000 failed" />
-                <Stat label="Burn (5m)" value="142" unit="×" delta="page ≥ 14.4×" deltaTone="bad" />
+                <Stat label="Burn (5m)" value="142" unit="×" tone="sev1" delta="page ≥ 14.4×" deltaTone="bad" />
                 <Stat label="Burn (1h)" value="11.8" unit="×" hint="prior 55 min assumed clean" />
                 <Stat label="Budget left" value="98.36" unit="%" delta="−1.64%" deltaTone="bad" />
               </div>

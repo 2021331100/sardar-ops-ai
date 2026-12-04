@@ -35,3 +35,14 @@ body {
   background: var(--accent-soft);
   color: var(--text);
 }
+
+/* Page titles: a touch tighter, so a 20px title reads as a heading, not as body text scaled up. */
+h1 {
+  letter-spacing: -0.012em;
+}
+
+/* Quiet scrollbars: tables and panels scroll a lot, the bars should not compete with the data. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
