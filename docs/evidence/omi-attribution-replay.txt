@@ -1,0 +1,72 @@
+# Omi evidence: Correlate, Attribute, Learn, guardrails
+generated 2026-12-04T17:07:22+00:00 at commit 421bfe4; Windows 11; Python 3.13.1
+
+## 1. Attribution on the production path (R2, R9, R10)
+replay -> worker -> Observe -> Correlate -> Attribute; reasoning by rules (no key); every cited log, span
+and change id opened through GET /api/evidence/{kind}/{id}
+
+### fixture set: organizer (shipped)
+scenario | anomaly | status | verdict | mode | cause | ruled out | evidence opened | first reason
+A | availability | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (git) | 2 | 5/5 | log LOG-A2 refers to trace tr-a02, which has no spans (sampled out or broken traceparent)
+B | canary | AWAITING_APPROVAL | attributed | upstream_error | DestinationRule/ledger-service-canary subsets[canary].labels.version v41->v42 (git) | 1 | 3/3 | every failing call to ledger-service is on its canary subset (2 span(s), 0 log line(s)); stable traffic to ledger-service does not fail
+E | pod | NEEDS_REVIEW | declined | - | - | 1 | 2/2 | no configuration change is the cause: the failures are confined to pod payments-api-7d9f8c6b5-x4k2p (CrashLoopBackOff: Back-off restarting failed c...
+H | availability | NEEDS_REVIEW | declined | host_ejection | - | 1 | 1/1 | no change on ledger-service touches a field that can cause host_ejection
+I | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.http.http1MaxPendingRequests 1024->10 (git) | 4 | 22/22 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
+J | merchant:M-1007 | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->60 (git) | 5 | 6/6 | failures are confined to merchant M-1007 (merchant burn 1000.0x over 5m, 1000.0x over 1h: tier 1 threshold 14.4x crossed for M-1007 only; the aggre...
+K | availability:ledger-service | NEEDS_REVIEW | needs_choice | upstream_error | - | 4 | 22/22 | cause lies outside the mesh configuration (503 with no flag at both reporters: the upstream itself returned the error; no mesh setting produces this)
+L | latency | NEEDS_REVIEW | declined | upstream_error | - | 4 | 4/4 | cause lies outside the mesh configuration (503 with no flag at both reporters: the upstream itself returned the error; no mesh setting produces this)
+M | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (git) | 6 | 15/15 | cause removed, symptom persists: aa31b78 set trafficPolicy.connectionPool.tcp.maxConnections back to 200 at 2026-12-02T19:50:00+00:00. The failures...
+N | latency | NEEDS_REVIEW | declined | latency | - | 4 | 9/9 | no configuration change explains the latency on ledger-service, payments-api
+P | availability:ledger-service | NEEDS_REVIEW | declined | pool_overflow | - | 4 | 4/4 | metric envoy_cluster_upstream_rq_active_overflow is not present in the collected telemetry
+Q | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (git) | 4 | 13/13 | log LOG-afd79af816 has no trace_id or request_id; it cannot be joined
+http2 | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.http.http2MaxRequests 1000->50 (git) | 5 | 14/14 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
+ambient-waypoint | merchant:M-1007 | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 400->40 (git) | 4 | 13/13 | failures are reported by a waypoint (ambient mode): the limit is enforced at ledger-service's shared waypoint, so every caller that goes through it...
+stats-missing | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.http.http1MaxPendingRequests 1024->10 (git) | 4 | 13/13 | metric envoy_cluster_upstream_rq_pending_overflow is not present in the collected telemetry
+outlier-partial | latency | AWAITING_APPROVAL | attributed | host_ejection | DestinationRule/ledger-service trafficPolicy.outlierDetection.consecutive5xxErrors 5->1 (git) | 4 | 5/5 | no errors above the baseline: host_ejection shows only in its signal (degraded service, e.g. latency); the availability indicator is not affected
+outlier-full | availability:ledger-service | AWAITING_APPROVAL | attributed | host_ejection | DestinationRule/ledger-service trafficPolicy.outlierDetection.maxEjectionPercent 50->100 (git) | 4 | 13/13 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
+authorship-ambiguity | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (k8s_audit) | 7 | 16/16 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
+latency-queueing | latency | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (git) | 6 | 15/15 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
+
+### fixture set: regenerated, seed 7
+scenario | anomaly | status | verdict | mode | cause | ruled out | evidence opened | first reason
+A | availability | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (git) | 2 | 5/5 | log LOG-A2 refers to trace tr-a02, which has no spans (sampled out or broken traceparent)
+B | canary | AWAITING_APPROVAL | attributed | upstream_error | DestinationRule/ledger-service-canary subsets[canary].labels.version v41->v42 (git) | 1 | 3/3 | every failing call to ledger-service is on its canary subset (2 span(s), 0 log line(s)); stable traffic to ledger-service does not fail
+E | pod | NEEDS_REVIEW | declined | - | - | 1 | 2/2 | no configuration change is the cause: the failures are confined to pod payments-api-7d9f8c6b5-x4k2p (CrashLoopBackOff: Back-off restarting failed c...
+H | availability | NEEDS_REVIEW | declined | host_ejection | - | 1 | 1/1 | no change on ledger-service touches a field that can cause host_ejection
+I | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.http.http1MaxPendingRequests 1024->10 (git) | 4 | 22/22 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
+J | merchant:M-1007 | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->60 (git) | 5 | 6/6 | failures are confined to merchant M-1007 (merchant burn 1000.0x over 5m, 1000.0x over 1h: tier 1 threshold 14.4x crossed for M-1007 only; the aggre...
+K | availability:ledger-service | NEEDS_REVIEW | needs_choice | upstream_error | - | 4 | 22/22 | cause lies outside the mesh configuration (503 with no flag at both reporters: the upstream itself returned the error; no mesh setting produces this)
+L | latency | NEEDS_REVIEW | declined | upstream_error | - | 4 | 4/4 | cause lies outside the mesh configuration (503 with no flag at both reporters: the upstream itself returned the error; no mesh setting produces this)
+M | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (git) | 6 | 15/15 | cause removed, symptom persists: aa31b78 set trafficPolicy.connectionPool.tcp.maxConnections back to 200 at 2026-12-02T19:50:00+00:00. The failures...
+N | latency | NEEDS_REVIEW | declined | latency | - | 4 | 9/9 | no configuration change explains the latency on ledger-service, payments-api
+P | availability:ledger-service | NEEDS_REVIEW | declined | pool_overflow | - | 4 | 4/4 | metric envoy_cluster_upstream_rq_active_overflow is not present in the collected telemetry
+Q | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (git) | 4 | 13/13 | log LOG-afd79af816 has no trace_id or request_id; it cannot be joined
+http2 | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.http.http2MaxRequests 1000->50 (git) | 5 | 14/14 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
+ambient-waypoint | merchant:M-1007 | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 400->40 (git) | 4 | 13/13 | failures are reported by a waypoint (ambient mode): the limit is enforced at ledger-service's shared waypoint, so every caller that goes through it...
+stats-missing | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.http.http1MaxPendingRequests 1024->10 (git) | 4 | 13/13 | metric envoy_cluster_upstream_rq_pending_overflow is not present in the collected telemetry
+outlier-partial | latency | AWAITING_APPROVAL | attributed | host_ejection | DestinationRule/ledger-service trafficPolicy.outlierDetection.consecutive5xxErrors 5->1 (git) | 4 | 5/5 | no errors above the baseline: host_ejection shows only in its signal (degraded service, e.g. latency); the availability indicator is not affected
+outlier-full | availability:ledger-service | AWAITING_APPROVAL | attributed | host_ejection | DestinationRule/ledger-service trafficPolicy.outlierDetection.maxEjectionPercent 50->100 (git) | 4 | 13/13 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
+authorship-ambiguity | availability:ledger-service | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (k8s_audit) | 7 | 16/16 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
+latency-queueing | latency | AWAITING_APPROVAL | attributed | pool_overflow | DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections 200->20 (git) | 6 | 15/15 | model unavailable, rules fallback used: rules (AI_UNAVAILABLE: no_key)
+
+## 2. Calibration (R14): labelled fixtures through the attribute stage, Observe first
+measured, organizer fixtures: attribution_precision 1.0 (6/6), correct_abstention_rate 1.0 (3/3), attribution_recall 1.0 (6/6), evidence_path_validity 1.0 (131/131); skipped none
+measured, seed 7: attribution_precision 1.0 (6/6), correct_abstention_rate 1.0 (3/3), attribution_recall 1.0 (6/6), evidence_path_validity 1.0 (131/131); skipped none
+
+## 3. A correction changes the next decision (R14)
+first incident: attributed, cause DestinationRule/ledger-service; review with an exclude_object rule -> HTTP 200
+second incident: declined, cause -; learning_applied ['COR-0001']
+/api/learn/corrections: [('COR-0001', ['INC-0002'])]
+
+## 4. Guardrails, the bounded agent and the review fixes (R15, R16): automated checks
+tests/acceptance/test_R.py: . [100%]
+tests/acceptance/test_Q.py: .. [100%]
+tests/acceptance/test_P.py: .. [100%]
+tests/attribution/test_attribution_review_fixes.py: ............... [100%]
+tests/attribution/test_anomaly_scope.py: ......................... [100%]
+tests/attribution/test_claude_sdk_wire.py: ....... [100%]
+tests/attribution/test_live_adapters.py: ........ [100%]
+
+## 5. Live Loki and Tempo unreachable: the breaker serves the evidence store and says so
+logs: 3 served; LogQL {service_name=~".+"} @ http://127.0.0.1:9 (Loki unavailable: ConnectTimeout: timed out; served from the evidence store)
+spans: 5 served; TraceQL { } @ http://127.0.0.1:9 (Tempo unavailable: ConnectTimeout: timed out; served from the evidence store)

@@ -30,6 +30,22 @@ def _optional(path: str) -> Any | None:
         return None
 
 
+def indicators() -> dict[str, dict]:
+    """The SLO indicators (config/slo.yaml, Milon's): id -> metric, kind and latency threshold.
+
+    Attribution reads the metric of the indicator that fired, so a merchant or latency incident is
+    judged on its own series rather than on the service-wide error rate.
+    """
+    slo = load_yaml("slo") or {}
+    out: dict[str, dict] = {}
+    for section in slo.values():
+        for sli in (section.get("slis") or []) if isinstance(section, dict) else []:
+            if sli.get("id") and sli.get("metric"):
+                out.setdefault(str(sli["id"]), {"metric": sli["metric"], "kind": sli.get("kind"),
+                                                "threshold_le": sli.get("threshold_le")})
+    return out
+
+
 def attribution_ports(services: Any) -> dict[str, Any]:
     repo = EvidenceRepo(services.store.db_path)
     agent_cfg = load_yaml("agent")
@@ -41,7 +57,7 @@ def attribution_ports(services: Any) -> dict[str, Any]:
         "traces": traces,
         "changes": repo.changes(),
         "metrics": metrics_cls(services.store.db_path) if metrics_cls is not None else None,
-        "config": agent_cfg.get("attribution", {}),
+        "config": {**agent_cfg.get("attribution", {}), "indicators": indicators()},
         "reasoning": make_reasoning(choice, agent_cfg.get("reasoning", {}), REPO_ROOT),
         "clock": services.clock,
         "budget": agent_cfg.get("budgets", {}),

@@ -11,7 +11,7 @@ listed rather than papered over.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 
 from ..agent.injection import detect_injection
@@ -30,9 +30,31 @@ from ..types import (
 )
 from .classify import HOST_EJECTION, POOL_OVERFLOW, UPSTREAM_ERROR, expected_metrics, flag_from_log_text
 from .profile import FailureProfile, counter_increase, profile_from_calls, profile_from_counters
-from .rank import ATTRIBUTED, DECLINED, NEEDS_CHOICE, RankResult, rank_candidates
+from .rank import (
+    ATTRIBUTED,
+    DECLINED,
+    NEEDS_CHOICE,
+    RankedCandidate,
+    RankResult,
+    RuledOutChange,
+    rank_candidates,
+)
+from .scope import (
+    Scope,
+    callees_of,
+    canary_changes,
+    canary_records,
+    failing_pods,
+    latency_threshold_ms,
+    pod_records,
+    rejected_values,
+    slice_onset,
+    slow_routes,
+    slow_spans,
+)
 
 REQUEST_COUNTER = "istio_requests_total"
+LATENCY_BUCKETS = "istio_request_duration_milliseconds_bucket"
 _MODE_FLAG = {
     "pool_overflow": "UO",
     "host_ejection": "UH",
@@ -53,6 +75,7 @@ class AttributionInputs:
     window_end: datetime
     sources_searched: list[str]
     queries: dict[str, str] = field(default_factory=dict)  # kind -> query text shown with the evidence
+    scope: Scope = field(default_factory=Scope)  # what fired: decides which comparison is fair
 
 
 @dataclass
@@ -189,6 +212,123 @@ def _reverted_by(cause: Candidate, changes: list[ChangeEvent]) -> ChangeEvent | 
     return None
 
 
+# ------------------------------------------------------------------ scope (what fired)
+def _attribute_slice(rank: RankResult, scope: Scope, series: list[_Series], inputs: AttributionInputs,
+                     callee: str | None, profile: FailureProfile) -> str | None:
+    """A scoped indicator fired while the service-wide share did not move. One latent limit cut on a
+    callee of the service, in effect before the slice started failing, is the cause; returns its callee."""
+    onset = slice_onset(series, scope.group)
+    callees = callees_of(scope.service, series, inputs.spans, REQUEST_COUNTER)
+    keep, dropped = [], []
+    for c in rank.candidates:
+        target = normalise_service(c.object_ref.split("/", 1)[-1])
+        if callees and target not in callees:
+            dropped.append((c, f"{target} is not called by {scope.service}; the failing slice cannot reach it"))
+        elif onset is not None and c.at is not None and c.at > onset:
+            dropped.append((c, f"took effect after the {scope.group} failures began ({onset.isoformat()})"))
+        else:
+            keep.append(c)
+    if len(keep) != 1:
+        return None
+    lead = keep[0]
+    gap = f"{(onset - lead.at).total_seconds() / 3600:.1f} h before" if onset and lead.at else "before"
+    rank.candidates = [replace(lead, rank=1, mechanism=lead.mechanism.replace("latent ", "", 1),
+                               reason=(f"lowers a capacity limit on {normalise_service(lead.object_ref.split('/', 1)[-1])}, "
+                                       f"which {scope.service} calls; it took effect {gap} the {scope.group} "
+                                       "failures began"))]
+    rank.ruled_out += [RuledOutChange(c.change_event_id, f"{c.object_ref} {c.field}", why) for c, why in dropped]
+    rank.missing_evidence = [m for m in rank.missing_evidence if not m.startswith("no failure above the baseline")]
+    rank.question = None
+    rank.verdict = ATTRIBUTED
+    return normalise_service(lead.object_ref.split("/", 1)[-1])
+
+
+def _attribute_canary(rank: RankResult, bundle: CorrelationBundle, inputs: AttributionInputs,
+                      callee: str | None, notes: list[str]) -> None:
+    """Every failing call is on a canary subset: the canary's rollout is the cause, not the service."""
+    all_canary, span_ids, log_ids = canary_records(
+        [c.client_span_id for c in bundle.failing_calls], inputs.spans, inputs.logs)
+    if not all_canary:
+        return
+    rollouts = canary_changes(inputs.changes, callee, inputs.window_end)
+    where = callee or "the upstream"
+    notes.append(f"every failing call to {where} is on its canary subset ({len(span_ids)} span(s), "
+                 f"{len(log_ids)} log line(s)); stable traffic to {where} does not fail")
+    if not rollouts:
+        rank.missing_evidence.append(f"no change found that rolled out {where}'s canary subset")
+        return
+    ch = rollouts[0]
+    when = ch.synced_at or ch.at
+    cand = RankedCandidate(
+        object_ref=f"{ch.object_kind}/{ch.object_name}", field=ch.field, previous=ch.previous, current=ch.current,
+        change_event_id=ch.id, sha=ch.sha, source=ch.source, at=when,
+        mechanism=f"canary rollout: {ch.field} {ch.previous} -> {ch.current}; only canary-subset calls fail",
+        signals_matched=(), co_changes=(), rank=1,
+        reason=f"the failing calls are all on {where}'s canary subset, which this change rolled out; "
+               f"the stable subset and the service itself are not failing",
+    )
+    rank.candidates = [cand] + [replace(c, rank=i + 2) for i, c in enumerate(
+        c for c in rank.candidates if c.change_event_id != ch.id)]
+    rank.ruled_out = [r for r in rank.ruled_out if r.change_event_id != ch.id]
+    rank.ruled_out.append(RuledOutChange(None, f"{where} as a whole (stable subset)",
+                                         "no failure outside the canary subset"))
+    rank.missing_evidence = [m for m in rank.missing_evidence if not m.startswith("cause lies outside the mesh")]
+    rank.question = None
+    rank.verdict = ATTRIBUTED
+
+
+def _confine_to_pods(att: Attribution, scope: Scope, inputs: AttributionInputs, q: dict) -> Attribution:
+    pods = failing_pods(scope, inputs.spans, inputs.logs)
+    if not pods:
+        return att
+    log_ids, span_ids, why = pod_records(pods, inputs.spans, inputs.logs)
+    named = ", ".join(pods)
+    service = scope.service or "the service"
+    evidence = (_refs(EvidenceKind.LOG, log_ids, q.get("log"), "log naming the failing pod")
+                + _refs(EvidenceKind.SPAN, span_ids, q.get("span"), "failing span served by the pod"))
+    detail = f" ({scope.reason})" if scope.reason else ""
+    ruled = [RuledOut(f"{service} as a whole", f"only {named} fails{detail}; the other replicas serve normally",
+                      evidence)]
+    ruled += [RuledOut(r.description, "a configuration change reaches every replica; only " + named + " fails",
+                       r.evidence) if r.evidence and r.evidence[0].kind == EvidenceKind.CHANGE else r
+              for r in att.ruled_out]
+    return replace(
+        att, verdict=DECLINED, cause=None, candidates=[], intent=None, intent_reason=None, ruled_out=ruled,
+        missing_evidence=[f"no configuration change is the cause: the failures are confined to pod {named}"
+                          + (f" ({why})" if why else "")],
+        narrative=(f"One replica is failing: {named}" + (f" ({why})" if why else "") + f". {service} itself is "
+                   f"not the cause, and no configuration change is; the blast radius is that replica."),
+    )
+
+
+def _latency_finding(att: Attribution, scope: Scope, series: list[_Series], inputs: AttributionInputs,
+                     points: int, profile: FailureProfile, q: dict) -> Attribution:
+    threshold = latency_threshold_ms(scope)
+    routes = slow_routes(series, threshold, points, LATENCY_BUCKETS)
+    spans = slow_spans(inputs.spans, threshold)
+    under = f"{threshold:g} ms" if threshold is not None else "the latency objective"
+    where = [f"{r['route']} on {r['service']} ({r['before']:.1%} -> {r['now']:.1%} of requests under "
+             f"{r['le']:g} ms)" for r in routes]
+    where += [f"{s['service']} {s['route']} ({len(s['ids'])} span(s) at up to {s['max_ms']:.0f} ms, "
+              f"status {', '.join(sorted(s['codes'])) or 'unknown'})" for s in spans]
+    rates = ""
+    if profile.window_rate is not None and profile.baseline_rate is not None:
+        rates = f": {profile.window_rate:.3%} of requests failed in the window, {profile.baseline_rate:.3%} before it"
+    evidence = (_refs(EvidenceKind.SPAN, [i for s in spans for i in s["ids"]], q.get("span"), f"request slower than {under}")
+                + _refs(EvidenceKind.METRIC, [i for r in routes for i in r["metric_ids"]], q.get("metric"),
+                        "latency histogram for the route"))
+    ruled = [RuledOut("an availability failure (errors, a crash or a mesh limit)",
+                      f"requests succeed, slowly; errors did not rise{rates}", evidence)] + list(att.ruled_out)
+    blast = "; ".join(where) if where else "no single route stands out in the collected latency data"
+    return replace(
+        att, failure_mode="latency", ruled_out=ruled,
+        missing_evidence=[f"no configuration change explains the latency on {', '.join(sorted({s['service'] for s in spans} | {r['service'] for r in routes if r['service']})) or scope.service}"],
+        unknowns=[u for u in att.unknowns] + [f"availability is not affected{rates}"],
+        narrative=(f"Latency, not availability: the {scope.detail.get('sli_id') or 'latency'} indicator fired and "
+                   f"errors did not rise. Slower than {under}: {blast}. The blast radius is limited to those routes."),
+    )
+
+
 # ------------------------------------------------------------------ use case
 _ERROR_LEVELS = {"ERROR", "FATAL", "CRITICAL"}
 
@@ -249,6 +389,7 @@ def attribute(
         if call.caller:
             callers[call.caller] = callers.get(call.caller, 0) + 1
 
+    rejected = rejected_values(inputs.changes, inputs.logs)
     rank = rank_candidates(
         mode=mode,
         callee=callee,
@@ -260,7 +401,24 @@ def attribute(
         discriminator=profile.tally.discriminator(),
         elevated=elevated,
         rates=(profile.window_rate, profile.baseline_rate) if elevated is False else None,
+        rejected=rejected,
     )
+    scope = inputs.scope
+    scope_notes: list[str] = []
+    if elevated is False and scope.group and scope.firing and rank.verdict != ATTRIBUTED:
+        # the indicator fired for a slice; the service-wide share is the wrong comparison
+        promoted = _attribute_slice(rank, scope, series, inputs, callee, profile)
+        if promoted is not None:
+            mode, callee, elevated = POOL_OVERFLOW, promoted, True
+            scope_notes.append(
+                f"failures are confined to {scope.kind} {scope.group}"
+                + (f" ({scope.reason})" if scope.reason else "")
+                + f"; service-wide, {profile.window_rate:.3%} of requests failed in the window and "
+                f"{profile.baseline_rate:.3%} before it, so the cause is attributed by mechanism and timing: "
+                "no overflow counter confirms the limit binding in this window"
+            )
+    if mode == UPSTREAM_ERROR or scope.kind == "canary":
+        _attribute_canary(rank, bundle, inputs, callee, scope_notes)
 
     flag = _MODE_FLAG.get(mode)
     metric_ids = [
@@ -291,6 +449,8 @@ def attribute(
         evidence = (
             _refs(EvidenceKind.CHANGE, [rc.change_event_id], q.get("change"), f"{rc.source} change")
             + _refs(EvidenceKind.METRIC, own_metrics, q.get("metric"), "signal tied to this field")
+            + _refs(EvidenceKind.LOG, [rejected[rc.change_event_id]] if rc.change_event_id in rejected else [],
+                    q.get("log"), "the changed object's own log names the value it rejected")
             + base_evidence
         )
         candidates.append(
@@ -320,7 +480,7 @@ def attribute(
     missing = list(rank.missing_evidence)
     if rank.verdict != ATTRIBUTED and mode == UPSTREAM_ERROR:
         missing.extend(_dependency_lines(inputs.logs, callee))
-    unknowns = list(bundle.gaps) + list(profile.notes)
+    unknowns = list(bundle.gaps) + list(profile.notes) + scope_notes
     if any(r == "waypoint" for (_m, r) in profile.tally.by_mode_reporter):
         unknowns.append(
             f"failures are reported by a waypoint (ambient mode): the limit is enforced at {callee or 'the upstream'}'s"
@@ -338,6 +498,12 @@ def attribute(
             unknowns.append("no " + ", ".join(lacking) + " record supports the cause directly")
         if not ruled_out:
             unknowns.append("no alternative change could be ruled out")
+        applied = by_change.get(cause.change_event_id)
+        if applied is not None and applied.source == "remediation":
+            unknowns.append(
+                f"the cause is a remediation that already ran ({applied.message or applied.id}): repeating it "
+                f"cannot help, and rolling it back restores {cause.previous}; a human chooses the value"
+            )
         undone = _reverted_by(cause, inputs.changes)
         if undone is not None:
             reverted_note = (f" A later change ({undone.sha or undone.id}) put it back to {cause.previous}:"
@@ -387,4 +553,9 @@ def attribute(
         sources_searched=list(inputs.sources_searched),
         produced_by=produced_by,
     )
+    if scope.kind == "pod":
+        attribution = _confine_to_pods(attribution, scope, inputs, q)
+    elif scope.kind == "latency" and attribution.verdict != ATTRIBUTED and elevated is not True:
+        # only when errors did not rise: a latency incident with real errors keeps the error finding (L)
+        attribution = _latency_finding(attribution, scope, series, inputs, failure_window_points, profile, q)
     return AttributionOutcome(attribution, bundle, profile, rank, injection)

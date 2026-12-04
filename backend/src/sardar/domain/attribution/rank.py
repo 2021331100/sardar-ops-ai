@@ -103,11 +103,12 @@ def rank_candidates(
     discriminator: str | None = None,
     elevated: bool | None = None,
     rates: tuple[float, float] | None = None,
+    rejected: dict[str, str] | None = None,
 ) -> RankResult:
     changes = _infer_previous(changes)
     result = _rank(mode=mode, callee=callee, signals=signals, changes=changes, window_end=window_end,
                    expected_signals=expected_signals, caller=caller, discriminator=discriminator,
-                   elevated=elevated, rates=rates)
+                   elevated=elevated, rates=rates, rejected=rejected or {})
     _account_for_every_change(result, changes, mode, window_end)
     _keep_relevant_missing_signals(result, expected_signals, signals)
     return result
@@ -149,8 +150,13 @@ def _keep_relevant_missing_signals(result: RankResult, expected: tuple[str, ...]
 
 
 def _rank(*, mode, callee, signals, changes, window_end, expected_signals, caller, discriminator,
-          elevated, rates) -> RankResult:
+          elevated, rates, rejected) -> RankResult:
     result = RankResult(verdict=DECLINED)
+    named = _rejected_by_upstream(changes, callee, window_end, mode, rejected)
+    if named:
+        result.candidates = named
+        result.verdict = ATTRIBUTED
+        return result
     if elevated is False:
         _latent(result, changes, window_end, rates)
         return result
@@ -254,6 +260,39 @@ def _rank(*, mode, callee, signals, changes, window_end, expected_signals, calle
         return result
     result.verdict = ATTRIBUTED
     return result
+
+
+def _rejected_by_upstream(changes, callee, window_end, mode, rejected: dict[str, str]) -> list[RankedCandidate]:
+    """A change whose value the callee's own error log names (``field=value``): the callee rejected it.
+
+    That is direct evidence whatever the failure mode looks like from outside (a crashed upstream
+    shows as ejected hosts or as errors), so it ranks before any mechanism match. Newest first.
+    """
+    hits = []
+    for ch in changes:
+        cid = _get(ch, "id")
+        if cid not in rejected:
+            continue
+        when = _get(ch, "synced_at") or _get(ch, "at")
+        if when is not None and when > window_end:
+            continue
+        if callee is not None and normalise_service(_get(ch, "object_name")) != callee:
+            continue
+        hits.append(ch)
+    hits.sort(key=_when, reverse=True)
+    return [
+        RankedCandidate(
+            object_ref=f"{_get(ch, 'object_kind')}/{_get(ch, 'object_name')}", field=_get(ch, "field"),
+            previous=_get(ch, "previous"), current=_get(ch, "current"), change_event_id=_get(ch, "id"),
+            sha=_get(ch, "sha"), source=_get(ch, "source"), at=_get(ch, "synced_at") or _get(ch, "at"),
+            mechanism=(f"{_get(ch, 'object_name')} rejected {_get(ch, 'field')}={_get(ch, 'current')} "
+                       f"and failed; {mode} followed"),
+            signals_matched=(), co_changes=(), rank=i,
+            reason=(f"{_get(ch, 'object_name')}'s own log {rejected[_get(ch, 'id')]} names the value this "
+                    f"{_get(ch, 'source')} change set"),
+        )
+        for i, ch in enumerate(hits, start=1)
+    ]
 
 
 def _is_app_deploy(ch: Any) -> bool:

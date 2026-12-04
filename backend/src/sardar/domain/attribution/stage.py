@@ -19,6 +19,7 @@ from sardar.domain.agent.tools import build_read_tools
 from sardar.domain.attribution.classify import expected_metrics
 from sardar.domain.attribution.enrich import enrich
 from sardar.domain.attribution.rank import ATTRIBUTED
+from sardar.domain.attribution.scope import Scope, scope_from
 from sardar.domain.attribution.service import REQUEST_COUNTER, AttributionInputs, attribute
 from sardar.domain.codec import to_jsonable
 from sardar.domain.events import DomainEvent, EventType
@@ -31,6 +32,17 @@ ACTOR = "sardar-attribution"
 ROLE = "agent"
 # composition hook on the adapter side (the domain imports no adapter module directly)
 WIRING = "sardar.adapters.reasoning.wiring:attribution_ports"
+
+
+def _scope(ctx: PipelineContext) -> Scope:
+    """What fired: the anomaly when the pipeline has it, else the incident's signature (a retry)."""
+    a, inc = ctx.anomaly, ctx.incident
+    return scope_from(
+        a.kind if a is not None else None,
+        a.detail if a is not None else None,
+        getattr(inc, "signature", None) or getattr(a, "signature", None),
+        getattr(a, "service", None) or getattr(inc, "service", None),
+    )
 
 
 class AttributeStage:
@@ -76,11 +88,25 @@ class AttributeStage:
         ports = getattr(importlib.import_module(module), attr)(services)
         return cls(**ports)
 
-    def _metric_names(self) -> list[str]:
+    def _metric_names(self, scope: Scope | None = None) -> list[str]:
         names = {REQUEST_COUNTER}
         for mode in ("pool_overflow", "host_ejection", "retry_exhausted", "rate_limited"):
             names.update(expected_metrics(mode))
+        indicator = self._indicator(scope)
+        if indicator and indicator.get("metric"):
+            names.add(str(indicator["metric"]))
         return sorted(names)
+
+    def _indicator(self, scope: Scope | None) -> dict | None:
+        """The indicator that fired, by its id, or by its kind on a retry that has only the signature."""
+        table = self.config.get("indicators") or {}
+        if scope is None or not table:
+            return None
+        sli_id = scope.detail.get("sli_id")
+        if sli_id in table:
+            return table[sli_id]
+        return table.get(str(scope.kind)) or next(
+            (v for v in table.values() if v.get("kind") == scope.kind), None)
 
     def _event(self, type_: str, payload: dict) -> DomainEvent:
         return stage_event(type_, payload, actor=ACTOR, role=ROLE)
@@ -142,9 +168,13 @@ class AttributeStage:
         # changes that took effect before the window can still be the cause
         lookback = start - timedelta(days=int(self.config.get("change_lookback_days", 7)))
 
+        scope = _scope(ctx)
+        indicator = self._indicator(scope)
+        if indicator and indicator.get("threshold_le") and "threshold_ms" not in scope.detail:
+            scope = dataclasses.replace(scope, detail={**scope.detail, "threshold_ms": f"{indicator['threshold_le']} ms"})
         samples: list[MetricSample] = []
         if self.metrics is not None:
-            for name in self._metric_names():
+            for name in self._metric_names(scope):
                 samples.extend(self.metrics.series(run.id, name, {}, start, end))
 
         changes = self.changes.list_changes(run.id, lookback, end)
@@ -160,6 +190,7 @@ class AttributeStage:
                 "span": self.traces.describe_query(run_id=run.id),
                 "change": f"changes run_id={run.id} from {lookback.isoformat()} to {end.isoformat()}",
             },
+            scope=scope,
         )
         outcome = attribute(inputs, failure_window_points=int(self.config.get("failure_window_points", 60)))
         att = outcome.attribution
