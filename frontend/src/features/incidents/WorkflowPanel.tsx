@@ -5,7 +5,8 @@ import { Link } from "react-router-dom";
 import { Button, Panel, Stepper, cx } from "../../ui";
 import { usePendingApprovals, useSagas } from "../plan/api";
 import { useHistory, type IncidentDoc } from "./api";
-import { STEP_LABEL, STEP_TAB, workflowOf, type NextAction } from "./workflow";
+import QuickStep from "./QuickStep";
+import { STEP_LABEL, STEP_TAB, latestSaga, workflowOf, type NextAction } from "./workflow";
 
 const edge: Record<NextAction["tone"], string> = {
   accent: "border-l-accent bg-accent-soft",
@@ -28,13 +29,15 @@ export default function WorkflowPanel({ incident }: { incident: IncidentDoc }) {
   const waiting = (pending.data ?? []).filter((p) => p.incident_id === incident.id).length;
   const view = workflowOf(incident, sagas.data, waiting, history.data ?? []);
   const next = view.next;
+  const latestPlan = incident.plan_ids[incident.plan_ids.length - 1];
+  const saga = latestSaga((sagas.data ?? []).filter((s) => s.plan_id === latestPlan));
 
   return (
     <Panel
       icon={Route}
       color="sky"
       title="Workflow"
-      description="Where this incident is, from detection to closure. Click a step to open it."
+      description="Where this incident is, from detection to closure. The lightning button runs the next step; the other opens its tab for detail."
     >
       <div className="flex flex-col gap-4">
         <Stepper
@@ -65,8 +68,9 @@ export default function WorkflowPanel({ incident }: { incident: IncidentDoc }) {
                 All approvals
               </Link>
             )}
+            <QuickStep incident={incident} current={view.current} saga={saga} />
             {next.cta && (
-              <Button variant="primary" onClick={() => openTab(next.cta!.tab)}>
+              <Button variant="secondary" onClick={() => openTab(next.cta!.tab)}>
                 {next.cta.label}
                 <ArrowRight size={18} aria-hidden />
               </Button>
