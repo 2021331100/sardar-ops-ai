@@ -327,6 +327,25 @@ def test_approval_timeout_escalates_never_approves(env):
     assert client.get("/api/approvals").json() == []
 
 
+
+def test_a_replaced_plans_approval_leaves_the_queue_and_its_timeout_does_not_escalate(env):
+    client, services = env
+    inc = open_attributed(services, "F")
+    old = client.post(f"/api/incidents/{inc}/plans", headers=AGENT).json()["plan"]
+    r = client.put(f"/api/plans/{old['id']}", headers=SRE,
+                   json={"actions": [{"action_id": old["primary_action_id"], "args": {"to_value": "150"}}],
+                         "rationale": "150 is enough for month end"})
+    new = r.json()
+    pending = client.get("/api/approvals?state=pending").json()
+    assert [a["action_id"] for a in pending] == [new["primary_action_id"]]   # only the live plan asks
+    r = client.post(f"/api/incidents/{inc}/approvals", headers=SRE,
+                    json={"action_id": new["primary_action_id"], "decision": "approve", "rationale": "fine"})
+    assert r.status_code == 200, r.text
+    later = datetime.now(UTC).replace(year=2099)
+    assert services.remediation.check_timeouts(later) == [old["primary_action_id"]]
+    assert status(client, inc) == "AWAITING_APPROVAL"      # the old plan's timeout did not escalate the new one
+    assert events(client, inc, "approval_timed_out")[-1]["payload"]["stale"].endswith(f"replaced by {new['id']}")
+
 @pytest.mark.slow
 @pytest.mark.parametrize("scenario", ["F", "A"])
 def test_flow_on_a_fresh_seed(tmp_path, monkeypatch, seed7_root, scenario):
