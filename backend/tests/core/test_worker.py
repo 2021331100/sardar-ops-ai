@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from contextlib import nullcontext
 from datetime import UTC, datetime
 
@@ -12,7 +14,7 @@ from sardar.adapters.store.migrate import migrate
 from sardar.adapters.store.sqlite_store import SqliteStore
 from sardar.app import deps
 from sardar.app.deps import MissingRunCatalog, Services
-from sardar.app.worker import BUILTIN_HANDLERS, Worker
+from sardar.app.worker import BUILTIN_HANDLERS, Heartbeat, Worker
 from sardar.domain.errors import NotFound, VersionConflict
 from sardar.domain.incidents import IncidentCommandService
 from sardar.domain.types import ScenarioRun
@@ -95,3 +97,55 @@ def test_run_pipeline_with_placeholder_stages_ends_at_observe(svc, monkeypatch, 
     svc.enqueue("run_pipeline", {"run_id": "RUN-0001"})
     assert worker(svc, BUILTIN_HANDLERS).process_once()["result"] == "applied"
     assert svc.command.views.list_incidents() == []
+
+
+def test_heartbeat_keeps_beating_through_a_long_job(svc):
+    """A slow job (an LLM call) must not look like a dead worker: the beat comes from its own thread."""
+    started, release = threading.Event(), threading.Event()
+
+    def slow(p, s):
+        started.set()
+        release.wait(5)
+
+    svc.enqueue("slow", {})
+    w = worker(svc, {"slow": slow})
+    hb = Heartbeat(w, every=0.05, stall_after=60)
+    t = threading.Thread(target=w.process_once)
+    t.start()
+    try:
+        assert started.wait(5)
+        first = None
+        for _ in range(100):  # wait until the thread has written a beat that names the running job
+            assert hb.beat_once()
+            first = svc.store.last_beat("worker")
+            if first["info"].get("job"):
+                break
+        assert first["info"]["job"]["topic"] == "slow"
+    finally:
+        release.set()
+        t.join(5)
+    assert hb.beat_once() and "job" not in svc.store.last_beat("worker")["info"]
+
+
+def test_heartbeat_stops_when_the_main_loop_is_stuck_past_the_lease(svc):
+    """A hung worker still trips the dead-man's switch: no progress for stall_after seconds, no beat."""
+    w = worker(svc, {})
+    hb = Heartbeat(w, every=1, stall_after=60)
+    w.progress_at -= 61
+    assert hb.beat_once() is False and svc.store.last_beat("worker") is None
+    w.alive()
+    assert hb.beat_once() is True and svc.store.last_beat("worker") is not None
+
+
+def test_heartbeat_thread_starts_and_stops(svc):
+    hb = Heartbeat(worker(svc, {}), every=0.02, stall_after=60)
+    hb.start()
+    try:
+        for _ in range(250):
+            if svc.store.last_beat("worker"):
+                break
+            time.sleep(0.01)
+        assert svc.store.last_beat("worker") is not None
+    finally:
+        hb.stop()
+    assert not hb._thread.is_alive()

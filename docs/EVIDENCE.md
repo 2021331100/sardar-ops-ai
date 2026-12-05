@@ -14,6 +14,8 @@ Each owner adds lines for their own part. The sections below are Milon's: Observ
 Other owners' evidence:
 
 - Omi (correlate, attribution, agent guardrails, learn): [evidence/omi.md](evidence/omi.md)
+- Ebratul (decide, safety chain, remediate, Git saga, verify, autonomy): [evidence/ebratul.md](evidence/ebratul.md)
+- Sagor (platform core, worker, R13, R17): the chaos drills in `backend/tests/core/test_chaos.py`, listed below under "Platform reliability"
 
 ## Environment
 
@@ -146,6 +148,16 @@ Limitation: the error rates in the generated window come from the fixture's inci
 | Route | Workload | Result | Label |
 |---|---|---|---|
 | `GET /api/incidents` | 102 incidents; concurrency 8; 30 s; client-side wall time | p50 46 ms, p95 75 ms, p99 121 ms; 0 failures | measured |
+
+## Platform reliability (worker, Collector and LLM failure)
+
+| Drill | Test | Label |
+|---|---|---|
+| Worker SIGKILLed mid-job: the job is taken over after its lease, the side effect exists once | `test_chaos.py::test_worker_killed_mid_job_effect_applies_once` (real processes) | implemented |
+| Worker, Collector and LLM adapter all fail during scenario A (statement §19): the model and Prometheus are unreachable, attribution falls back to rules and the SLI to the stored samples, `/ready` lists `llm` and `metrics_collector` as degraded. The worker dies after applying the approved action and before acknowledging the job; the rerun records `action_replayed`, `action_executed` stays at 1, and the job completes | `test_chaos.py::test_worker_collector_and_llm_fail_mid_incident_no_action_lost_or_duplicated` | implemented |
+| A long job (an LLM call) does not trip the dead-man's switch: the heartbeat has its own thread, and stops when the main loop makes no progress for one lease, so a hung worker still trips it | `test_worker.py::test_heartbeat_*` | implemented |
+| Store write lock taken: reads keep answering, writes refuse with `DEGRADED_READ_ONLY` | `test_chaos.py::test_store_lock_turns_writes_off_reads_on` | implemented |
+| Eight processes migrate one new database at once: each file applied once | `test_migrations.py::test_processes_starting_together_apply_each_migration_once` | implemented |
 
 ## Not yet covered by Milon's part
 

@@ -5,11 +5,15 @@ BIN     := $(VENV)/bin
 DB      ?= data/sardar.db
 export PYTHONPATH := backend/src
 
-.PHONY: setup venv fixtures migrate api api-8001 api-8002 worker lb web test lint gen-api reset kill-8001 kill-worker chaos-db-lock test-chaos measure-latency up seed lock
+.PHONY: setup hooks venv fixtures migrate api api-8001 api-8002 worker lb web test lint gen-api reset kill-8001 kill-worker chaos-db-lock test-chaos measure-latency up seed lock
 
 setup: venv fixtures migrate  ## venv + deps + fixtures + migrations (+ npm install when frontend/ exists)
 	@if [ -f frontend/package.json ]; then cd frontend && npm install; fi
 	@[ -f .env ] || (cp .env.example .env && echo ".env created from .env.example - put your ANTHROPIC_API_KEY in it")
+
+hooks:  ## opt in to the git hooks in .githooks/ (pre-commit: ruff, architecture, tsc; commit-msg: no AI attribution)
+	git config core.hooksPath .githooks
+	@echo "git hooks enabled from .githooks/ (Claude Code hooks are in .claude/settings.json and need no install)"
 
 venv:
 	@[ -x $(BIN)/python ] || $(PY) -m venv $(VENV)

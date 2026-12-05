@@ -1,28 +1,28 @@
-started 2026-12-04T16:56:28+00:00 commit 84b34af python 3.13.12 Linux 7.0.0-44-generic
+started 2026-12-05T00:11:28+00:00 commit 26cedd5 python 3.13.12 Linux 7.0.0-44-generic
 remediation mode (config/adapters.yaml ports.remediation): simulated; max_actions_per_hour=3; reasoning: rules
 
 ## 1. Decide: plan and safety chain per scenario (live pipeline, real attribution)
 
 | seed | scenario | status | attribution | ladder state | primary step | refused by | held by | ms |
 |---|---|---|---|---|---|---|---|---|
-| shipped | A | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | human_recency,autonomy,approval | 591 |
-| shipped | F | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | human_recency,emergency,autonomy,approval | 502 |
-| shipped | G | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | - | 525 |
-| shipped | H | NEEDS_REVIEW | declined | - | no plan | - | - | 431 |
-| shipped | M | AWAITING_APPROVAL | attributed | cause_removed_symptom_persists | load_shed service:ledger-service | - | blast_radius,autonomy,approval | 351 |
-| shipped | gitops-revert-conflict | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | emergency | 348 |
-| shipped | gitops-sync-window | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | sync_window,autonomy,approval | 330 |
-| shipped | gitops-flux-slow | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | - | 335 |
-| 7 | A | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | human_recency,autonomy,approval | 495 |
-| 7 | F | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | human_recency,emergency,autonomy,approval | 536 |
-| 7 | G | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | - | 519 |
-| 7 | H | NEEDS_REVIEW | declined | - | no plan | - | - | 431 |
-| 7 | M | AWAITING_APPROVAL | attributed | cause_removed_symptom_persists | load_shed service:ledger-service | - | blast_radius,autonomy,approval | 342 |
-| 7 | gitops-revert-conflict | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | emergency | 324 |
-| 7 | gitops-sync-window | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | sync_window,autonomy,approval | 337 |
-| 7 | gitops-flux-slow | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | - | 348 |
+| shipped | A | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | human_recency,autonomy,approval | 582 |
+| shipped | F | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | human_recency,emergency,autonomy,approval | 504 |
+| shipped | G | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | - | 531 |
+| shipped | H | ESCALATED | attributed | remediation_caused | escalate incident | - | - | 516 |
+| shipped | M | AWAITING_APPROVAL | attributed | cause_removed_symptom_persists | load_shed service:ledger-service | - | blast_radius,autonomy,approval | 339 |
+| shipped | gitops-revert-conflict | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | emergency | 342 |
+| shipped | gitops-sync-window | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | sync_window,autonomy,approval | 320 |
+| shipped | gitops-flux-slow | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | - | 346 |
+| 7 | A | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | human_recency,autonomy,approval | 504 |
+| 7 | F | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | human_recency,emergency,autonomy,approval | 555 |
+| 7 | G | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | - | 549 |
+| 7 | H | ESCALATED | attributed | remediation_caused | escalate incident | - | - | 513 |
+| 7 | M | AWAITING_APPROVAL | attributed | cause_removed_symptom_persists | load_shed service:ledger-service | - | blast_radius,autonomy,approval | 352 |
+| 7 | gitops-revert-conflict | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | emergency | 354 |
+| 7 | gitops-sync-window | AWAITING_APPROVAL | attributed | - | roll_back DestinationRule/ledger-service | - | sync_window,autonomy,approval | 336 |
+| 7 | gitops-flux-slow | ESCALATED | attributed | - | roll_back DestinationRule/ledger-service | self_heal_ownership | - | 347 |
 
-H on the live path: status=NEEDS_REVIEW, attribution declined: No cause is attributed for the host_ejection failures to ledger-service: no change on ledger-service touches a field that can cause host_ejection; history readable: 200
+H on the live path: status=ESCALATED, attribution attributed: Failures to ledger-service are host_ejection. DestinationRule/ledger-service trafficPolicy.connectionPool.tcp.maxConnections changed 20 -> 0; ledger-service's own log LOG-H2 names ; history readable: 200
 
 ## 2. Scenario A end to end (R5, R6, R12)
 
@@ -63,4 +63,4 @@ ladder state=cause_removed_symptom_persists; steps=['load_shed', 'escalate']; pr
 sre approves: 200; execute: applied
 verification: recovered=True cause_removed=True symptom_resolved=True hold windows=2; plans proposed=1
 
-finished 2026-12-04T16:56:45+00:00
+finished 2026-12-05T00:11:45+00:00
