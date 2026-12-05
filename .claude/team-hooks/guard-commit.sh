@@ -9,7 +9,8 @@ if printf '%s' "$cmd" | grep -Eq 'git( -C [^ ]+)? commit|gh pr (create|edit)' \
   echo "Blocked: commit messages and PR descriptions must not carry AI attribution lines (CLAUDE.md rule 4). Remove the trailer and retry." >&2
   exit 2
 fi
-if printf '%s' "$cmd" | grep -Eq 'git push( .*)? (origin )?(HEAD:)?main( |$)'; then
+# Look only at the arguments of each `git push` (up to ; & | or a newline), not at other text in the command.
+if printf '%s' "$cmd" | grep -Eo 'git push[^;&|]*' | grep -Eq ' (origin )?([^ ]*:)?main( |$)'; then
   echo "Blocked: no direct push to main (CLAUDE.md rule 4). Push your branch and open a pull request." >&2
   exit 2
 fi
