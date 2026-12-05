@@ -44,6 +44,10 @@ class SafetyConfig:
     hold_windows: int = 2
     max_identical_plans: int = 2
     symptom_max_burn: float = 2.0
+    # Watchdog: an incident in EXECUTING / VERIFYING longer than this has a step that never finished
+    # (worker down, job dead-lettered). The worker escalates it to a human; it never undoes anything itself.
+    stuck_executing_minutes: int = 5
+    stuck_verifying_minutes: int = 10
 
     def blast_rank(self, radius: str) -> int:
         """Unknown radii rank above everything, so they always need a human."""
@@ -84,6 +88,7 @@ def parse_safety_config(raw: dict[str, Any] | None) -> SafetyConfig:
     autonomy = raw.get("autonomy") or {}
     ladder = raw.get("ladder") or {}
     verification = raw.get("verification") or {}
+    watchdog = raw.get("watchdog") or {}
     try:
         per_action = {str(k): parse_autonomy(v) for k, v in (autonomy.get("per_action") or {}).items()}
         default_level = parse_autonomy(autonomy.get("default", "L1"))
@@ -124,4 +129,6 @@ def parse_safety_config(raw: dict[str, Any] | None) -> SafetyConfig:
         hold_windows=_int(verification.get("hold_windows"), "verification.hold_windows", 2),
         max_identical_plans=_int(verification.get("max_identical_plans"), "verification.max_identical_plans", 2),
         symptom_max_burn=float(verification.get("symptom_max_burn", 2.0)),
+        stuck_executing_minutes=_int(watchdog.get("executing_minutes"), "watchdog.executing_minutes", 5),
+        stuck_verifying_minutes=_int(watchdog.get("verifying_minutes"), "watchdog.verifying_minutes", 10),
     )

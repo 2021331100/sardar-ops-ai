@@ -19,14 +19,13 @@ from sardar.domain.errors import ForbiddenRole, InvalidTransition, ValidationFai
 from sardar.domain.events import EventType as E
 from sardar.domain.remediation.drift import DIRECT_KINDS
 from sardar.domain.remediation.ports import TelemetryProbe
-from sardar.domain.remediation.service import HUMAN_ROLES, RemediationService, plan_signature
+from sardar.domain.remediation.service import HUMAN_ROLES, RemediationService, in_effect, plan_signature
 from sardar.domain.types import Status, Verification
 
 
 def _applied(service: RemediationService, incident_id: str) -> list[dict]:
-    return [k.result for k in service.repo.keys_for(incident_id)
-            if k.state == "done" and (k.result or {}).get("outcome") == "applied"
-            and (k.result or {}).get("kind") not in ("escalate", "ask_operator")]
+    """Executed steps still in effect (a step a human stopped and rolled back no longer counts)."""
+    return [k.result for k in service.repo.keys_for(incident_id) if in_effect(k)]
 
 
 def out_of_band_write(applied: list[dict]) -> bool:
