@@ -198,8 +198,15 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
     </Button>
   );
 
+  const waiting = plan?.actions.some((a) => a.approval_state === "pending" && overallVerdict(a.gate) !== "refuse") ?? false;
+
   return (
     <div className="flex flex-col gap-4">
+      {waiting && !canApprove && (
+        <Banner tone="warning" title={`You are acting as ${role}, which cannot approve`}>
+          Approve and Reject need role {approvers.join(" or ")}. Switch "Acting as" at the top right.
+        </Banner>
+      )}
       {status === "ESCALATED" && (
         <Banner
           tone="danger"
