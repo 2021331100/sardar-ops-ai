@@ -5,6 +5,7 @@ import { Link, useParams } from "react-router-dom";
 import {
   AutonomyBadge,
   Empty,
+  Panel,
   Mono,
   SeverityBadge,
   Skeleton,
@@ -28,7 +29,19 @@ export default function IncidentDetailPage() {
 
   if (isLoading) return <Skeleton variant="rows" count={4} label="Loading incident" />;
   if (isError || !inc) {
-    return <Empty title={`Incident ${id} could not be loaded`} hint={(error as Error | null)?.message} />;
+    return (
+      <Panel>
+        <Empty
+          title={`Incident ${id} could not be loaded`}
+          hint={(error as Error | null)?.message}
+          action={
+            <Link className="font-semibold text-accent underline" to="/incidents">
+              Back to all incidents
+            </Link>
+          }
+        />
+      </Panel>
+    );
   }
 
   return (
