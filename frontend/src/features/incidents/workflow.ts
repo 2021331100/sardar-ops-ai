@@ -184,7 +184,9 @@ export function workflowOf(
           ? "Confirmed by a person"
           : "Attributed"
         : inc.status === "NEEDS_REVIEW"
-          ? "Confirm or correct it"
+          ? inc.attribution?.verdict === "declined"
+            ? "No cause proven"
+            : "Confirm or correct it"
           : undefined,
     plan:
       escalated && current === "plan" && escalationGuard(cycle)
@@ -261,6 +263,17 @@ function nextAction(
   }
   switch (current) {
     case "cause":
+      if (state === "waiting" && inc.attribution?.verdict === "declined") {
+        return {
+          tone: "sev2",
+          title: "No cause in the mesh: a person decides",
+          body:
+            "The agent searched the evidence and found no change that explains this symptom, so it proposes no fix " +
+            "(nothing is invented). If you know the cause, use Correct to name it and the plan starts from there; " +
+            "otherwise the incident stays open for the owning team with the agent's question in the Cause tab.",
+          cta: { label: "Name the cause", tab: "cause" },
+        };
+      }
       return state === "waiting"
         ? {
             tone: "sev2",
