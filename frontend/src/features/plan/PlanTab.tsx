@@ -50,9 +50,11 @@ import {
   type PlanAction,
   type ProposeResult,
   type Saga,
+  type StopResult,
 } from "./api";
 import { ActionArgs, ErrorBanner, GuardChain } from "./parts";
 import { DiffBlock, SagaPanel, SagaStatusBadge } from "./SagaPanel";
+import { STOPPABLE, StopDialog, StopResultBanner, StuckBanner, stepsInEffect, useStuck } from "./StopControls";
 
 const PROPOSABLE = ["ATTRIBUTED", "PLANNING"];
 const EXECUTABLE = ["PLANNING", "AWAITING_APPROVAL", "EXECUTING"];
@@ -69,10 +71,18 @@ const STEP_EVENT: Record<string, string> = {
   action_failed: "Failed",
   action_replayed: "Replayed",
   saga_step: "Revert PR",
+  saga_compensated: "Compensated",
 };
 
-const stepEventLabel = (e: HistoryEvent) =>
-  e.type === "saga_step" && e.payload.step ? `Revert PR: ${String(e.payload.step).replace(/_/g, " ")}` : STEP_EVENT[e.type];
+const stepEventLabel = (e: HistoryEvent) => {
+  if (e.type === "saga_step" && e.payload.step) return `Revert PR: ${String(e.payload.step).replace(/_/g, " ")}`;
+  if (e.type === "saga_compensated") {
+    if (!e.payload.direct) return "Revert PR compensated";
+    const ok = (e.payload.compensations ?? []).every((c: { ok: boolean }) => c.ok);
+    return ok ? "Rolled back" : "Roll back failed";
+  }
+  return STEP_EVENT[e.type];
+};
 
 interface LastRun {
   action: PlanAction;
@@ -96,6 +106,8 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
   const [deciding, setDeciding] = useState<{ action: PlanAction; decision: Decision } | null>(null);
   const [editing, setEditing] = useState<PlanAction | null>(null);
   const [resuming, setResuming] = useState<"plain" | "git" | null>(null);
+  const [stopping, setStopping] = useState<"stop" | "roll_back" | null>(null);
+  const [stopped, setStopped] = useState<StopResult | null>(null);
 
   const all = plans.data ?? [];
   const plan: Plan | undefined = all.find((p) => p.id === planId) ?? all[all.length - 1];
@@ -174,6 +186,10 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
     }
   };
 
+  const live = useMemo(() => stepsInEffect(history.data ?? [], sagas.data ?? []), [history.data, sagas.data]);
+  const stuck = useStuck(status, history.data ?? [], controls.data?.limits);
+  const stopBlock = roleBlock(role, "Stopping");
+
   const gitAction = plan?.actions.find((a) => a.kind === "open_revert_pr");
   const gitSaga = gitAction ? sagaOf(gitAction) : undefined;
   const gitPath = isLatest && gitAction && (!gitSaga || gitSaga.status === "compensated") ? gitAction : undefined;
@@ -207,12 +223,19 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
           Approve and Reject need role {approvers.join(" or ")}. Switch "Acting as" at the top right.
         </Banner>
       )}
+      {stopped && <StopResultBanner out={stopped} />}
+      {stuck?.stuck && <StuckBanner stuck={stuck} status={status} onStop={() => setStopping("stop")} stopBlock={stopBlock} />}
       {status === "ESCALATED" && (
         <Banner
           tone="danger"
           title="Escalated to a human"
           action={
             <div className="flex gap-1.5">
+              {live.length > 0 && (
+                <Button variant="danger" onClick={() => setStopping("roll_back")} disabledReason={stopBlock}>
+                  Roll back
+                </Button>
+              )}
               {gitPath && (
                 <Button variant="primary" onClick={() => setResuming("git")} disabledReason={roleBlock(role, "Resume")}>
                   Resume through Git
@@ -231,6 +254,12 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
               Guard: <GuardBadge guard={escalation.payload.guard.guard} />
               {escalation.payload.guard.detail?.error && <> ({String(escalation.payload.guard.detail.error)})</>}
             </>
+          )}
+          {live.length > 0 && (
+            <span className="mt-1 block text-text-2">
+              {live.length} executed step{live.length === 1 ? " is" : "s are"} still in effect ({live.join(", ")}). Roll
+              back puts each one back to the value it found; resume keeps them.
+            </span>
           )}
           {gitPath && (
             <span className="mt-1 block text-text-2">
@@ -284,6 +313,11 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
                       label: `${p.id}${p.edited_from ? ` (edit of ${p.edited_from})` : ""}`,
                     }))}
                   />
+                )}
+                {STOPPABLE.includes(status) && (
+                  <Button variant="danger" onClick={() => setStopping("stop")} disabledReason={stopBlock}>
+                    Stop
+                  </Button>
                 )}
                 {proposeButton}
               </>
@@ -423,6 +457,23 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
           const git = resuming === "git" ? gitPath : undefined;
           setResuming(null);
           if (git) await run(git, false);
+        }}
+      />
+
+      <StopDialog
+        incidentId={incidentId}
+        open={stopping !== null}
+        mode={stopping ?? "stop"}
+        live={live}
+        canRollBack={canApprove}
+        approvers={approvers}
+        killSwitch={controls.data?.kill_switch ?? false}
+        onClose={() => setStopping(null)}
+        onDone={(out) => {
+          setStopping(null);
+          setLast(null);
+          setRefusal(null);
+          setStopped(out);
         }}
       />
 
