@@ -26,7 +26,9 @@ def _view() -> dict:
             "limits": {"max_actions_per_hour": cfg.max_actions_per_hour,
                        "approval_timeout_minutes": cfg.approval_timeout_minutes,
                        "human_change_hold_minutes": cfg.human_change_hold_minutes,
-                       "max_identical_plans": cfg.max_identical_plans},
+                       "max_identical_plans": cfg.max_identical_plans,
+                       "stuck_executing_minutes": cfg.stuck_executing_minutes,
+                       "stuck_verifying_minutes": cfg.stuck_verifying_minutes},
             "roles": {"approvers": list(cfg.approver_roles), "autonomy": list(cfg.autonomy_roles)},
             "agent_budgets": (load_yaml("agent") or {}).get("budgets", {}),
             "remediation_mode": remediation_mode()}

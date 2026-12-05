@@ -65,6 +65,11 @@ def _approval_body(event: DomainEvent) -> str:
     return str(_p(event, "reason") or _p(event, "note") or "a named human decides this step")
 
 
+def _undo_title(event: DomainEvent) -> str:
+    ok = all(c.get("ok") for c in _p(event, "compensations", []) or [])
+    return f"{'Rolled back' if ok else 'Roll back failed'}: {_kind_target(event)}"
+
+
 # type -> (level, title(event), body(event), tab)
 RULES: dict[str, tuple[str, Callable[[DomainEvent], str], Callable[[DomainEvent], str], str]] = {
     E.INCIDENT_DETECTED: (INFO, lambda e: f"New incident on {_p(e, 'service', 'a service')}",
@@ -79,9 +84,10 @@ RULES: dict[str, tuple[str, Callable[[DomainEvent], str], Callable[[DomainEvent]
     E.ACTION_FAILED: (WARNING, lambda e: (f"{_p(e, 'controller', 'Controller')} reverted {_kind_target(e)}"
                                           if _p(e, "reason") == "controller_revert" else f"Step failed: {_kind_target(e)}"),
                       lambda e: str(_p(e, "message")), "plan"),
-    E.SAGA_COMPENSATED: (WARNING, lambda e: "Revert PR stopped and compensated",
+    E.SAGA_COMPENSATED: (WARNING, lambda e: (_undo_title(e) if _p(e, "direct") else "Revert PR stopped and compensated"),
                          lambda e: str(_p(e, "reason")), "plan"),
-    E.INCIDENT_ESCALATED: (ACTION, lambda e: "Escalated to a human",
+    E.INCIDENT_ESCALATED: (ACTION, lambda e: ("Stopped by a human" if _p(e, "stopped") else
+                                              "Stuck step escalated" if _p(e, "stuck") else "Escalated to a human"),
                            lambda e: str(_p(e, "reason")), "plan"),
     E.VERIFICATION_FAILED: (WARNING, lambda e: "Recovery not verified", _verification_note, "verify"),
     E.RECOVERY_VERIFIED: (ACTION, lambda e: "Recovery verified: ready to close", _verification_note, "verify"),

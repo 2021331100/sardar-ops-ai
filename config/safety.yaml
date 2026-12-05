@@ -107,3 +107,12 @@ verification:
   # (0.07% vs a 0.1% objective) and still fails any real fault (flapping ~14%, storm, down).
   symptom_max_burn: 2.0
   max_identical_plans: 2        # same plan failing again -> ESCALATED with evidence bundle
+
+# --- Watchdog (stuck steps) -------------------------------------------------------
+# A step runs in seconds (execute_action and verify are worker jobs). An incident still in EXECUTING or
+# VERIFYING after this many minutes has a job that never finished (worker down, job dead-lettered): the
+# worker escalates it to a human with the evidence bundle. It never undoes a change by itself; a human
+# chooses "Stop" (and roll back) from the plan. A merged revert PR waiting on a deny sync window is not stuck.
+watchdog:
+  executing_minutes: 5
+  verifying_minutes: 10

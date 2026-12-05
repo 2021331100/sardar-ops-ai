@@ -31,7 +31,15 @@ from sardar.domain.events import DomainEvent
 from sardar.domain.events import EventType as E
 from sardar.domain.remediation.drift import CONTROLLER_REVERT, DIRECT_KINDS, fields_of, revert_due
 from sardar.domain.remediation.ladder import LadderBuilder
-from sardar.domain.remediation.model import ALLOW, HUMAN_HANDOFF_KINDS, REFUSE, Action, Autonomy, Plan
+from sardar.domain.remediation.model import (
+    ALLOW,
+    HUMAN_HANDOFF_KINDS,
+    REFUSE,
+    UNDO_PREFIX,
+    Action,
+    Autonomy,
+    Plan,
+)
 from sardar.domain.remediation.policy import AutonomyPolicy, PolicyError
 from sardar.domain.remediation.ports import (
     ApprovalRow,
@@ -53,6 +61,16 @@ HUMAN_ROLES = frozenset({"sre", "platform", "service_owner", "manager"})
 AGENT_ROLE = "agent"
 EXECUTABLE_FROM = frozenset({Status.PLANNING, Status.AWAITING_APPROVAL, Status.EXECUTING})
 ESCALATABLE_FROM = frozenset({Status.PLANNING, Status.AWAITING_APPROVAL, Status.EXECUTING, Status.VERIFYING})
+# A human may stop from any working state, and roll back from ESCALATED too (an escalated incident can still
+# have a fix in place, e.g. after a failed verification). RESOLVED is reopened instead.
+STOPPABLE_FROM = ESCALATABLE_FROM | {Status.ESCALATED}
+
+
+def in_effect(row: Any) -> bool:
+    """An idempotency key whose step changed something and was not undone by a stop since."""
+    r = row.result or {}
+    return row.state == "done" and r.get("outcome") == "applied" and not r.get("undone") \
+        and r.get("kind") not in HUMAN_HANDOFF_KINDS
 
 
 class ActionBudgetExhausted(ApprovalMissing):
@@ -110,6 +128,7 @@ class RemediationService:
         self.mode = mode or (lambda: "simulated")   # adapters.yaml ports.remediation: simulated | git_pr
         self.trace = trace              # saga.<step> spans (R13), injected by the adapter wiring
         self._reverts_seen: set[str] = set()   # action ids whose controller revert is already recorded
+        self._started = clock.now()            # the watchdog counts only time this process could have worked
 
     # ------------------------------------------------------------------ policy
 
@@ -469,7 +488,7 @@ class RemediationService:
         reverted = []
         for key in self.repo.applied_keys(now - lookback):
             doc = key.result or {}
-            if doc.get("kind") not in DIRECT_KINDS or not doc.get("plan_id"):
+            if doc.get("kind") not in DIRECT_KINDS or not doc.get("plan_id") or doc.get("undone"):
                 continue
             if key.action_id in self._reverts_seen:
                 continue
@@ -610,6 +629,13 @@ class RemediationService:
     def _apply(self, cmd: ActionCommand, incident: Incident, stored: StoredPlan, action: Action) -> dict:
         if action.kind in HUMAN_HANDOFF_KINDS:
             reason = action.args.get("reason") or action.args.get("question") or "escalated by plan"
+            # as with an escalate on the approval: a revert PR nobody merged yet is closed, never left open.
+            # A merged one stays (it is the fix in place); rolling it back is the explicit Stop and roll back.
+            for saga in self.repo.sagas_for(incident.id) if hasattr(self.repo, "sagas_for") else []:
+                if saga["status"] in ("compensated", "done") or _merged(saga):
+                    continue
+                st, act = self._find_action(incident.id, saga["action_id"])
+                self._compensate_saga(incident.id, act, f"escalated by {cmd.actor}: {reason}", cmd.actor, cmd.role, st)
             self._escalate(incident.id, reason, cmd.actor, cmd.role, stored=stored)
             result = ActionResult(action.id, "applied", {"status": incident.status.value},
                                   {"status": Status.ESCALATED.value}, f"incident escalated: {reason}", None)
@@ -629,6 +655,16 @@ class RemediationService:
             self._escalate(incident.id, f"{action.kind} failed: {result.message}", cmd.actor, cmd.role, stored=stored)
             return {"outcome": "failed", "result": to_jsonable(doc)}
 
+        incident = self.command.get(incident.id)
+        if incident.status not in EXECUTABLE_FROM:
+            # a human stopped the incident while this write ran: record what reached the mesh, move nothing,
+            # so the stop holds and a second Stop and roll back can take this change back too
+            doc["message"] = f"{result.message} (finished after the incident was stopped; left {incident.status.value})"
+            self.command.record(incident.id, E.ACTION_EXECUTED, cmd.actor, cmd.role, doc)
+            first_event = self._last_event_id(incident.id)
+            self.repo.finish_key(cmd.idempotency_key, to_jsonable(doc), first_event)
+            return {"outcome": "applied", "result": to_jsonable(doc), "event_id": first_event, "stopped": True}
+
         if incident.status is not Status.EXECUTING:
             self.command.transition(incident.id, Status.EXECUTING, f"{action.kind} approved and running",
                                     cmd.actor, cmd.role)
@@ -646,6 +682,11 @@ class RemediationService:
         cmd = ActionCommand(payload["incident_id"], payload["plan_id"], payload["action_id"],
                             payload.get("actor", "auto-agent"), payload.get("role", AGENT_ROLE),
                             payload["idempotency_key"])
+        row = self.repo.get_key(cmd.idempotency_key)
+        if row is None or row.state != "done":     # a finished key still replays (redelivery is not stale)
+            stale = self._stale_job(cmd)
+            if stale:
+                return {"outcome": "skipped", "reason": stale}
         try:
             return self.execute(cmd)
         except DomainError as exc:          # refused at run time (kill switch flipped since planning, ...)
@@ -653,6 +694,175 @@ class RemediationService:
             if incident.status in ESCALATABLE_FROM:
                 self._escalate(cmd.incident_id, f"automatic step stopped: {exc.message}", cmd.actor, cmd.role)
             return {"outcome": "refused", "error": exc.code, "message": exc.message}
+
+    def _stale_job(self, cmd: ActionCommand) -> str | None:
+        """Why a queued step must not run any more, or None. Approved steps may run from any executable state, as
+        before; what is new: a step whose incident was stopped or escalated after its plan was made (a human took
+        over, and resume does not bring old queued jobs back), or whose plan was replaced, is not run."""
+        incident = self.command.get(cmd.incident_id)
+        if incident.status not in EXECUTABLE_FROM:
+            return f"{incident.id} is {incident.status.value}: the queued step is not run"
+        plans = self.repo.plans_for(incident.id)
+        if plans and plans[-1].plan.id != cmd.plan_id:
+            return f"{cmd.plan_id} was replaced by {plans[-1].plan.id}: the queued step is not run"
+        history = self.store.history(incident.id) if hasattr(self.store, "history") else []
+        made = next((i for i, e in enumerate(history) if e.type in (E.PLAN_PROPOSED, E.PLAN_EDITED)
+                     and _plan_id_of(e.payload) == cmd.plan_id), None)
+        if made is not None and any(e.type == E.INCIDENT_ESCALATED for e in history[made + 1:]):
+            return (f"{incident.id} was stopped or escalated after {cmd.plan_id} was made: the queued step is not "
+                    f"run; a human runs steps by hand or plans again")
+        return None
+
+    # ------------------------------------------------------------------ stop / roll back / watchdog
+
+    def stop(self, incident_id: str, reason: str, roll_back: bool, actor: str, role: str) -> dict:
+        """A human stops the remediation now: ESCALATED first (no step can start after this), pending approvals
+        closed, a revert PR nobody merged closed. With `roll_back`, every step still in effect is undone,
+        newest first, and a merged revert PR is reverted in Git and resynced. Nothing is deleted: each undo is
+        a `saga_compensated` event and the history keeps the original step. Resume (back to PLANNING) and a
+        new plan is the restart."""
+        _require_reason(reason)
+        if role not in HUMAN_ROLES:
+            raise ForbiddenRole(f"Role {role!r} may not stop an incident",
+                                detail="stopping is a human decision; the agent escalates instead")
+        if roll_back and role not in self.config.approver_roles:
+            raise ForbiddenRole(f"Role {role!r} may not roll back",
+                                detail=f"rolling back changes the mesh: requires role "
+                                       f"{' or '.join(self.config.approver_roles)}; any human role may stop "
+                                       f"without rolling back")
+        incident = self.command.get(incident_id)
+        if incident.status not in STOPPABLE_FROM:
+            raise InvalidTransition(f"Cannot stop {incident_id} while it is {incident.status.value}",
+                                    detail=f"stop works in {', '.join(sorted(s.value for s in STOPPABLE_FROM))}; "
+                                           f"a resolved incident is reopened instead")
+        if roll_back and self.policy().kill_switch_on:
+            raise KillSwitchOn("Kill switch is on: nothing is rolled back",
+                               detail="stop without roll back still works; platform or sre turns the kill switch "
+                                      "off to roll back")
+        why = f"stopped by {actor}: {reason.strip()}"
+        now = self.clock.now()
+        plans = self.repo.plans_for(incident_id)
+        latest = plans[-1] if plans else None
+        live = [k for k in self.repo.keys_for(incident_id) if in_effect(k)]
+        sagas = [sg for sg in (self.repo.sagas_for(incident_id) if hasattr(self.repo, "sagas_for") else [])
+                 if sg["status"] not in ("compensated", "done")]
+        if incident.status is Status.ESCALATED and not roll_back:
+            raise ValidationFailed(f"{incident_id} is already stopped (ESCALATED)",
+                                   detail="nothing more to stop; choose roll back to undo the steps still in "
+                                          "effect, or resume to plan again")
+        if incident.status is Status.ESCALATED and not live and not sagas:
+            raise ValidationFailed(f"{incident_id} has nothing to roll back",
+                                   detail="no executed step is still in effect and no revert PR is open")
+
+        # 1. freeze: from here no step starts (execute needs PLANNING/AWAITING_APPROVAL/EXECUTING)
+        if incident.status in ESCALATABLE_FROM:
+            self._escalate(incident_id, why, actor, role, stored=latest,
+                           extra={"stopped": {"by": actor, "role": role, "roll_back": roll_back,
+                                              "from_status": incident.status.value}})
+
+        # 2. questions nobody has to answer any more leave the queue (and their timeout no longer fires)
+        closed = []
+        for row in self.repo.approvals("pending"):
+            if row.incident_id != incident_id:
+                continue
+            st, act = self._find_action(incident_id, row.action_id)
+            self._close_approval(row.action_id, incident_id, st, act, "rejected", actor, role, why, now)
+            self.command.record(incident_id, E.APPROVAL_REJECTED, actor, role, {
+                "action_id": row.action_id, "plan_id": row.plan_id, "approver": actor, "role": role,
+                "rationale": why, "args": act.args, "stopped": True})
+            closed.append(row.action_id)
+
+        # 3. revert PRs: an unmerged one is always closed; a merged one only on roll back
+        compensated, kept = [], []
+        for saga in sagas:
+            if _merged(saga) and not roll_back:
+                kept.append({"saga_id": saga["id"], "action_id": saga["action_id"],
+                             "note": "merged revert PR left in place: roll back was not asked"})
+                continue
+            st, act = self._find_action(incident_id, saga["action_id"])
+            self._compensate_saga(incident_id, act, why, actor, role, st)
+            compensated.append({"saga_id": saga["id"], "action_id": saga["action_id"], "merged": _merged(saga)})
+
+        # 4. roll back: undo each direct step still in effect, newest first
+        undone, failed, nothing = [], [], []
+        if roll_back:
+            for key in reversed(live):
+                r = key.result or {}
+                if r.get("kind") == "open_revert_pr":
+                    continue                      # Git path: handled by the saga compensation above
+                try:
+                    st, act = self._find_action(incident_id, key.action_id)
+                except NotFound:
+                    failed.append({"action_id": key.action_id, "message": "the step's plan is gone"})
+                    continue
+                if not act.undo:
+                    nothing.append({"action_id": act.id, "kind": act.kind,
+                                    "message": f"{act.kind} has nothing to undo ({act.reversibility_note})"})
+                    continue
+                try:
+                    res = self.clusters.for_run(st.snapshot).undo(act, UNDO_PREFIX + key.key)
+                except Exception as exc:  # noqa: BLE001 - record it and keep undoing the rest
+                    res = ActionResult(act.id, "failed", {}, {}, f"undo raised: {exc}", None)
+                ok = res.outcome == "applied"
+                detail = action_result_doc(res)
+                self.command.record(incident_id, E.SAGA_COMPENSATED, actor, role, {
+                    "saga_id": None, "direct": True, "action_id": act.id, "plan_id": st.plan.id, "kind": act.kind,
+                    "target": act.target, "reason": why, "idempotency_key": key.key,
+                    "compensations": [{"step": "apply", "compensation": "undo", "ok": ok, "detail": detail}]})
+                if ok:
+                    self.repo.finish_key(key.key, to_jsonable({**r, "undone": {
+                        "at": now, "by": actor, "role": role, "reason": why, "result": detail}}), key.first_event_id)
+                    undone.append({"action_id": act.id, "kind": act.kind, "message": res.message})
+                else:
+                    failed.append({"action_id": act.id, "kind": act.kind, "message": res.message})
+        return {"incident": to_jsonable(self.command.get(incident_id)), "stopped": True, "roll_back": roll_back,
+                "approvals_closed": closed, "prs_compensated": compensated, "prs_kept": kept,
+                "undone": undone, "undo_failed": failed, "nothing_to_undo": nothing}
+
+    def check_stuck(self, now: datetime | None = None) -> list[str]:
+        """Worker tick: an incident left in EXECUTING or VERIFYING past the watchdog limit has a step that never
+        finished (worker down, job dead-lettered). It is escalated to a human with the evidence bundle; nothing
+        is undone here. A merged revert PR a deny sync window holds is waiting on purpose, not stuck."""
+        if not hasattr(self.store, "list_incidents"):
+            return []
+        now = now or self.clock.now()
+        limits = ((Status.EXECUTING, self.config.stuck_executing_minutes,
+                   "the step was queued but never finished"),
+                  (Status.VERIFYING, self.config.stuck_verifying_minutes,
+                   "the step ran but verification never finished"))
+        escalated = []
+        for status, minutes, what in limits:
+            if minutes <= 0:
+                continue
+            for incident in self.store.list_incidents(status=status.value):
+                entered = self._entered(incident.id, status)
+                if entered is None:
+                    continue
+                # A worker that was down cannot have run the job: count from its start, so a restarted worker
+                # first runs the queued step (hooks tick before the first job) instead of escalating it.
+                since = max(entered, self._started)
+                if now - since < timedelta(minutes=minutes):
+                    continue
+                if status is Status.EXECUTING and any(
+                        sg["status"] == "waiting_sync" for sg in self.repo.sagas_for(incident.id)):
+                    continue
+                waited = int((now - entered).total_seconds() // 60)
+                reason = (f"stuck in {status.value} for {waited} min (limit {minutes} min): {what}; the worker may "
+                          f"be down or the job dead-lettered. Nothing was undone: stop and roll back, or resume, "
+                          f"is a human decision")
+                plans = self.repo.plans_for(incident.id)
+                self._escalate(incident.id, reason, "auto-agent", AGENT_ROLE, stored=plans[-1] if plans else None,
+                               extra={"stuck": {"status": status.value, "since": entered, "minutes": waited,
+                                                "limit_minutes": minutes}})
+                escalated.append(incident.id)
+        return escalated
+
+    def _entered(self, incident_id: str, status: Status) -> datetime | None:
+        """When the incident last moved into `status` (its status_changed event)."""
+        for e in reversed(self.store.history(incident_id)):
+            if e.type == E.STATUS_CHANGED and (e.payload or {}).get("to") == status.value:
+                return e.ts
+        return None
 
     # ------------------------------------------------------------------ Git saga (R11)
 
@@ -818,7 +1028,8 @@ class RemediationService:
             "attribution": to_jsonable(incident.attribution), "impact": to_jsonable(incident.impact),
             "plan": plan_doc(stored) if stored else None,
             "plans": [s.plan.id for s in self.repo.plans_for(incident_id)],
-            "actions": [{"key": k.key, "action_id": k.action_id, "state": k.state, "result": k.result}
+            "actions": [{"key": k.key, "action_id": k.action_id, "state": k.state, "result": k.result,
+                         "in_effect": in_effect(k)}
                         for k in self.repo.keys_for(incident_id)],
             "verifications": verifications,
             "sagas": [{k: v for k, v in sg.items() if k != "steps"} | {"steps": [(st["name"], st["status"])
@@ -829,12 +1040,12 @@ class RemediationService:
         }
 
     def _escalate(self, incident_id: str, reason: str, actor: str, role: str, *, stored: StoredPlan | None = None,
-                  guard: Any = None, first: tuple[str, dict] | None = None) -> None:
+                  guard: Any = None, first: tuple[str, dict] | None = None, extra: dict | None = None) -> None:
         incident = self.command.get(incident_id)
         if incident.status is Status.ESCALATED:
             return
         bundle = self.evidence_bundle(incident_id, stored)
-        payload = {"reason": reason, "evidence_bundle": bundle}
+        payload = {"reason": reason, "evidence_bundle": bundle, **(extra or {})}
         if guard is not None:
             payload["guard"] = {"guard": guard.guard, "reason": guard.reason, "detail": guard.detail}
         extra = ([first] if first else []) + [(E.INCIDENT_ESCALATED, payload)]
@@ -876,7 +1087,8 @@ class RemediationService:
         out = []
         for k in self.repo.keys_for(incident_id):
             r = k.result or {}
-            if k.state == "done" and r.get("outcome") == "applied" and r.get("kind") in ROLLBACK_KINDS:
+            if k.state == "done" and r.get("outcome") == "applied" and r.get("kind") in ROLLBACK_KINDS \
+                    and not r.get("undone"):
                 out.append({"action": "roll_back", "target": r.get("target"),
                             "applied_value": (r.get("args") or {}).get("to_value"), "at": r.get("at"),
                             "note": (f"applied earlier in this incident: {failed.get('note')}" if storm
@@ -906,6 +1118,15 @@ def same_commit_fields(snapshot: SafetySnapshot, attribution: Any) -> list[dict]
 
 
 ROLLBACK_KINDS = frozenset({"roll_back", "open_revert_pr"})
+
+
+def _plan_id_of(payload: dict | None) -> str | None:
+    p = payload or {}
+    return p.get("id") or (p.get("plan") or {}).get("id")
+
+
+def _merged(saga: dict) -> bool:
+    return any(st["name"] == "merge" and st["status"] == "done" for st in saga.get("steps") or [])
 
 
 def _primary(plan: Plan, mode: str = "simulated") -> Action | None:

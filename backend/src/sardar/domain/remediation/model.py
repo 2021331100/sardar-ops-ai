@@ -17,6 +17,10 @@ REQUIRE_APPROVAL = "require_approval"
 # kill switch, autonomy and rate limit do not hold them back.
 HUMAN_HANDOFF_KINDS = frozenset({"escalate", "ask_operator"})
 
+# Idempotency keys of the undo writes a stop makes ("undo-" + the apply's key): the cluster history tells an
+# apply from its undo by this prefix.
+UNDO_PREFIX = "undo-"
+
 
 def rank(level: Autonomy) -> int:
     """L0 -> 0 ... L3 -> 3."""

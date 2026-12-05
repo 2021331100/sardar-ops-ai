@@ -16,6 +16,7 @@ from pathlib import Path
 
 from sardar.adapters.store.migrate import connect
 from sardar.domain.codec import iso
+from sardar.domain.remediation.model import UNDO_PREFIX
 from sardar.domain.remediation.ports import SafetySnapshot
 from sardar.domain.safety.context import (
     SafetyContext,
@@ -223,9 +224,51 @@ class SimulatedCluster:
         return self._write(action, idempotency_key, dry_run, undo=False)
 
     def undo(self, action: Action, idempotency_key: str) -> ActionResult:
+        """Put back what this action's last apply found, field by field, from the history.
+
+        The values come from the recorded `before`, not from the plan's undo spec, so a step whose spec cannot
+        name the old value (retry_with_backoff: "restore previous") still gets it back. A field that someone
+        changed since the apply (a controller, a human) is not overwritten: the undo fails and says so.
+        The same key twice is one undo. Without a recorded apply the spec is used, as before."""
         if not action.undo:
             return ActionResult(action.id, "failed", {}, {}, f"{action.kind} has no undo", None)
-        return self._write(action, idempotency_key, False, undo=True)
+        rows = [h for h in self.history() if h["action_id"] == action.id]
+        mine = [h for h in rows if h["idempotency_key"] == idempotency_key]
+        if mine:
+            ref = mine[0]["object_ref"]
+            return ActionResult(action.id, "applied", {"object_ref": ref, "fields": {h["field"]: h["before"] for h in mine}},
+                                {"object_ref": ref, "fields": {h["field"]: h["after"] for h in mine}},
+                                "already undone with this key; no second effect", None)
+        applied = [h for h in rows if not str(h["idempotency_key"] or "").startswith(UNDO_PREFIX)]
+        if not applied:
+            return self._write(action, idempotency_key, False, undo=True)
+        last_key = applied[-1]["idempotency_key"]
+        group = [h for h in applied if h["idempotency_key"] == last_key]
+        ref = group[0]["object_ref"]
+        first: dict[str, dict] = {}
+        for h in group:                 # one apply writes a field once; keep the first if it ever wrote twice
+            first.setdefault(h["field"], h)
+        live = {fld: self.current(ref, fld) for fld in first}
+        moved = [fld for fld, h in first.items() if str(live[fld]) != str(h["after"])]
+        b = {"object_ref": ref, "fields": live}
+        if moved:
+            fld = moved[0]
+            return ActionResult(action.id, "failed", b, {},
+                                f"not undone: {ref} {fld} is {live[fld]} now, {action.kind} set it to "
+                                f"{first[fld]['after']}; something changed it since, so it is left as it is", None)
+        restore = {fld: h["before"] for fld, h in first.items()}
+        now = iso(datetime.now(UTC))
+        with self._tx() as conn:
+            for fld, value in restore.items():
+                conn.execute("INSERT INTO sim_cluster_state(run_id, object_ref, field, value, updated_at) "
+                             "VALUES (?,?,?,?,?) ON CONFLICT(run_id, object_ref, field) DO UPDATE SET "
+                             "value=excluded.value, updated_at=excluded.updated_at", (self.run_id, ref, fld, value, now))
+                conn.execute("INSERT INTO sim_cluster_history(run_id, object_ref, field, before, after, action_id, "
+                             "idempotency_key, at) VALUES (?,?,?,?,?,?,?,?)",
+                             (self.run_id, ref, fld, live[fld], value, action.id, idempotency_key, now))
+        changes = ", ".join(f"{fld}: {live[fld]} -> {v}" for fld, v in restore.items())
+        return ActionResult(action.id, "applied", b, {"object_ref": ref, "fields": restore},
+                            f"undid {action.kind} on {ref} {changes}", None)
 
 
 class SimulatedClusterFactory:

@@ -76,6 +76,19 @@ export interface ProposeResult {
   idempotency_key?: string;
 }
 
+/** POST /incidents/{id}/stop: what the stop closed, kept and undid. */
+export interface StopResult {
+  incident: { status: string };
+  stopped: boolean;
+  roll_back: boolean;
+  approvals_closed: string[];
+  prs_compensated: { saga_id: string; action_id: string; merged: boolean }[];
+  prs_kept: { saga_id: string; action_id: string; note: string }[];
+  undone: { action_id: string; kind: string; message: string }[];
+  undo_failed: { action_id: string; kind?: string; message: string }[];
+  nothing_to_undo: { action_id: string; kind: string; message: string }[];
+}
+
 export interface ActionResultDoc {
   action_id: string;
   outcome: string;
@@ -253,6 +266,9 @@ export interface ControlsView {
     approval_timeout_minutes: number;
     human_change_hold_minutes: number;
     max_identical_plans: number;
+    /** watchdog (safety.yaml): longer than this in EXECUTING / VERIFYING and the worker escalates it */
+    stuck_executing_minutes?: number;
+    stuck_verifying_minutes?: number;
   };
   roles: { approvers: string[]; autonomy: string[] };
   agent_budgets: Record<string, number>;
