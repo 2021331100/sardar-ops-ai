@@ -5,11 +5,16 @@
 2. While the worker is dead the API keeps answering: /health 200, /ready 200 with "worker" in `degraded`.
 3. When the store cannot take a write lock, /ready stays 200 but reports read_only, and every write
    endpoint refuses with DEGRADED_READ_ONLY (fail-closed, §14C).
+4. Statement §19: worker, Collector and LLM adapter all fail during one incident (scenario A). The model and
+   Prometheus are unreachable, so attribution falls back to rules and the SLI to the stored samples, both
+   labelled degraded. The worker dies after applying the approved action but before acknowledging the job;
+   the job runs again after its lease and the action is replayed, not applied twice.
 """
 
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -19,6 +24,7 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from sardar.adapters.store.migrate import migrate
@@ -27,6 +33,8 @@ from sardar.app import deps
 from sardar.app.config import settings
 
 BACKEND = Path(__file__).resolve().parents[2]
+REPO = BACKEND.parent
+DEAD = "http://127.0.0.1:9"  # nothing listens here: connection refused at once
 
 JOB_MODULE = '''
 """Chaos job: apply a keyed effect, then hang on the first attempt so the test can kill the worker."""
@@ -180,3 +188,81 @@ def test_missing_migrations_make_instance_unready(tmp_path, monkeypatch):
     finally:
         settings.cache_clear()
         deps._stores.clear()
+
+
+@pytest.fixture()
+def pack(tmp_path, monkeypatch):
+    if not (REPO / "pset_final" / "fixtures").exists():
+        pytest.skip("organizer pack not cloned")
+    cfg = tmp_path / "config"
+    shutil.copytree(REPO / "config", cfg)
+    doc = yaml.safe_load((cfg / "adapters.yaml").read_text())
+    doc["ports"].update(reasoning="llm", metrics="prometheus")
+    doc["worker"]["lease_seconds"] = 0.5
+    (cfg / "adapters.yaml").write_text(yaml.safe_dump(doc, sort_keys=False))
+    monkeypatch.setenv("SARDAR_CONFIG_DIR", str(cfg))
+    monkeypatch.setenv("SARDAR_DB", str(tmp_path / "chaos-pack.db"))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-chaos-drill")  # a key, so the llm adapter really calls out
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", DEAD)                  # ... and the model is down
+    monkeypatch.setenv("SARDAR_PROMETHEUS_URL", DEAD)               # ... and so is the Collector's backend
+    settings.cache_clear()
+    deps._stores.clear()
+    migrate(settings().db_path)
+    yield
+    settings.cache_clear()
+    deps._stores.clear()
+
+
+def test_worker_collector_and_llm_fail_mid_incident_no_action_lost_or_duplicated(pack):
+    from sardar.app.main import create_app
+    from sardar.app.worker import BUILTIN_HANDLERS, Worker
+
+    sre = {"X-Role": "sre", "X-Actor": "sre-chaos"}
+    client = TestClient(create_app(background=False))
+    svc = deps.services()
+    extra, _ = deps.extra_job_handlers()
+    handlers = {**BUILTIN_HANDLERS, **extra}
+
+    def drain(owner: str) -> None:
+        w = Worker(svc, handlers, [], owner=owner, lease_seconds=0.5)
+        for _ in range(30):
+            if w.process_once() is None:
+                return
+        raise AssertionError("queue did not drain")
+
+    run_id = client.post("/api/scenarios/A/replay", json={}, headers=sre).json()["id"]
+    drain("worker-1")
+    (inc,) = [i for i in client.get("/api/incidents").json() if i["run_id"] == run_id]
+    assert inc["status"] == "AWAITING_APPROVAL", "the chain ran to a plan with the model and Collector down"
+    assert client.get(f"/api/incidents/{inc['id']}/attribution").json()["verdict"] == "attributed"
+
+    # both outages are labelled, not hidden
+    ready = client.get("/api/ready").json()
+    assert {"llm", "metrics_collector"} <= set(ready["degraded"]), ready
+    report = client.get("/api/slo/payments-api/report", params={"run_id": run_id}).json()
+    assert report["metrics_served_by"].startswith("fixture (failover: degraded: collector unavailable")
+
+    plan = client.get(f"/api/incidents/{inc['id']}/plans").json()[-1]
+    action_id = plan["primary_action_id"]
+    r = client.post(f"/api/incidents/{inc['id']}/approvals", headers=sre,
+                    json={"action_id": action_id, "decision": "approve", "rationale": "chaos drill"})
+    assert r.status_code == 200, r.text
+
+    # The worker takes the execute job, applies the action, and dies before acknowledging it.
+    job_id = svc.enqueue("execute_action", {"incident_id": inc["id"], "plan_id": plan["id"],
+                                            "action_id": action_id, "actor": "sre-chaos", "role": "sre",
+                                            "idempotency_key": "chaos-a-revert"})
+    job = svc.store.claim_next(["execute_action"], "worker-dies", 0.5)
+    assert job["id"] == job_id
+    handlers["execute_action"](job["payload"], svc)
+    executed = [e for e in svc.store.load(inc["id"]) if e.type == "action_executed"]
+    assert len(executed) == 1
+
+    # After the lease a new worker takes the job over; the action is replayed, not applied again.
+    time.sleep(0.6)  # the dead worker's lease runs out
+    drain("worker-2")
+    events = svc.store.load(inc["id"])
+    assert len([e for e in events if e.type == "action_executed"]) == 1, "applied once"
+    assert len([e for e in events if e.type == "action_replayed"]) == 1, "the rerun is recorded, not dropped"
+    assert svc.store.job(job_id)["dispatched_at"] is not None, "not lost: the job completed"
+    assert svc.store.queue_stats()["depth"] == 0
