@@ -1,9 +1,12 @@
 // Owner: Sagor. Incident list: ID, severity, status, service, summary, opened (BST), bad requests charged to the budget; filter chips.
 import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Badge, Empty, Mono, Panel, SeverityBadge, Skeleton, StatusBadge, Table, Timestamp, type Column } from "../../ui";
+import { ListTree } from "lucide-react";
+import { Badge, Empty, Mono, PageHeader, PAGES, Panel, SeverityBadge, Skeleton, StatusBadge, Table, Timestamp, type Column } from "../../ui";
 import { int } from "../slo/format";
 import { useIncidents, type IncidentDoc } from "./api";
+
+const page = PAGES.find((p) => p.path === "/incidents")!;
 
 const SEVERITIES = ["SEV-1", "SEV-2", "SEV-3", "UNATTRIBUTED"];
 const STATUSES = [
@@ -20,7 +23,7 @@ const STATUSES = [
 ];
 
 const columns: Column<IncidentDoc>[] = [
-  { id: "id", header: "ID", cell: (i) => <Mono>{i.id}</Mono>, sortValue: (i) => i.id, width: 96 },
+  { id: "id", header: "ID", mono: true, cell: (i) => <Mono>{i.id}</Mono>, sortValue: (i) => i.id, width: 124 },
   {
     id: "severity",
     header: "Severity",
@@ -112,7 +115,7 @@ export default function IncidentsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold">Incidents</h1>
+      <PageHeader title="Incidents" color={page.color} icon={ListTree} description={page.purpose} />
       <div className="flex flex-col gap-2">
         <Chips label="Severity" options={SEVERITIES} value={filters.severity ?? null} onChange={set("severity")} />
         <Chips label="Status" options={STATUSES} value={filters.status ?? null} onChange={set("status")} />

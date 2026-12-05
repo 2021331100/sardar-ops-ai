@@ -1,13 +1,16 @@
 // Owner: Milon. /slo: the run at a glance, the service table, then the selected service's
 // detail, config editor and budgets.
 import { useState } from "react";
-import { Badge, Empty, Field, Panel, Select, SeverityBadge, Skeleton, Stat, Table, type Column } from "../../ui";
+import { GaugeCircle } from "lucide-react";
+import { Badge, Empty, Field, PageHeader, PAGES, Panel, Select, SeverityBadge, Skeleton, Stat, Table, type Column } from "../../ui";
 import { useRuns, useServices, useSloOverview, type SloOverview, type SloOverviewRow } from "./api";
 import { BudgetsPanel } from "./BudgetsPanel";
 import { ConfigEditor } from "./ConfigEditor";
 import { burn, int, pct, tierBurn } from "./format";
 import { ServiceDetail } from "./ServiceDetail";
 import { BarList, BudgetMeter, FigureTitle } from "./viz";
+
+const page = PAGES.find((p) => p.path === "/slo")!;
 
 const columns: Column<SloOverviewRow>[] = [
   { id: "service", header: "Service", cell: (r) => r.service, mono: true, sortValue: (r) => r.service },
@@ -120,28 +123,27 @@ export default function SloPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0 max-w-3xl">
-          <h1 className="m-0 text-lg font-semibold">SLO, error budget and burn rate</h1>
-          <p className="m-0 mt-1 text-md text-text-2">
-            Is the SLO really burning, or is the dashboard lying? Every figure is computed from stored observations;
-            changing the config recomputes, it never re-ingests.
-          </p>
-        </div>
-        <Field label="Run" className="w-full sm:w-80">
-          <Select
-            value={runId}
-            onChange={(e) => {
-              setRunId(e.target.value);
-              setService(undefined);
-            }}
-            options={[
-              { value: "", label: "Newest five-minute run" },
-              ...(runs.data ?? []).map((r) => ({ value: r.id, label: `${r.id} · ${r.scenario} · ${r.reading}${r.seed !== null ? ` · seed ${r.seed}` : ""}` })),
-            ]}
-          />
-        </Field>
-      </div>
+      <PageHeader
+        title="SLO, error budget and burn rate"
+        color={page.color}
+        icon={GaugeCircle}
+        description="Is the SLO really burning, or is the dashboard lying? Every figure is computed from stored observations; changing the config recomputes, it never re-ingests."
+        actions={
+          <Field label="Run" className="w-full sm:w-80">
+            <Select
+              value={runId}
+              onChange={(e) => {
+                setRunId(e.target.value);
+                setService(undefined);
+              }}
+              options={[
+                { value: "", label: "Newest five-minute run" },
+                ...(runs.data ?? []).map((r) => ({ value: r.id, label: `${r.id} · ${r.scenario} · ${r.reading}${r.seed !== null ? ` · seed ${r.seed}` : ""}` })),
+              ]}
+            />
+          </Field>
+        }
+      />
 
       {overview.isLoading ? (
         <Skeleton variant="rows" count={3} label="Loading run" />
