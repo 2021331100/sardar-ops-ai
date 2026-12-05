@@ -28,10 +28,16 @@ export default function ActiveCausesWidget() {
               id: "id",
               header: "Incident",
               mono: true,
+              // review state sits under the ID, so the cause column keeps the width it needs
               cell: (i) => (
-                <Link className="text-accent underline" to={`/incidents/${i.id}#cause`}>
-                  {i.id}
-                </Link>
+                <span className="flex flex-col items-start gap-1">
+                  <Link className="text-accent underline" to={`/incidents/${i.id}#cause`}>
+                    {i.id}
+                  </Link>
+                  <Badge tone={i.attribution!.review_state === "unconfirmed" ? "sev2" : "ok"}>
+                    {i.attribution!.review_state}
+                  </Badge>
+                </span>
               ),
             },
             {
@@ -44,21 +50,18 @@ export default function ActiveCausesWidget() {
               header: "Cause",
               cell: (i) =>
                 i.attribution!.cause ? (
-                  <Mono>
-                    {i.attribution!.cause.object_ref} {i.attribution!.cause.field}
-                  </Mono>
+                  // object on one line, field below; a long path breaks only when it is wider than the column
+                  <span className="flex min-w-32 flex-col whitespace-normal [overflow-wrap:anywhere]">
+                    <Mono>{i.attribution!.cause.object_ref}</Mono>
+                    {i.attribution!.cause.field && (
+                      <Mono muted title={i.attribution!.cause.field}>
+                        {i.attribution!.cause.field}
+                      </Mono>
+                    )}
+                  </span>
                 ) : (
                   <span className="text-text-3">none proven</span>
                 ),
-            },
-            {
-              id: "review",
-              header: "Review",
-              cell: (i) => (
-                <Badge tone={i.attribution!.review_state === "unconfirmed" ? "sev2" : "ok"}>
-                  {i.attribution!.review_state}
-                </Badge>
-              ),
             },
           ]}
         />

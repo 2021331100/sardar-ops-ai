@@ -4,7 +4,8 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
-import { Badge, Banner, Button, Empty, Mono, Panel, Skeleton, Stat, Table, Timestamp } from "../../ui";
+import { GraduationCap } from "lucide-react";
+import { Badge, Banner, Button, Empty, Mono, PageHeader, PAGES, Panel, Skeleton, Stat, Table, Timestamp } from "../../ui";
 import {
   errorText,
   ratio,
@@ -18,6 +19,8 @@ import {
   type Ratio,
 } from "../cause/api";
 import { ReviewDrawer } from "./ReviewDrawer";
+
+const page = PAGES.find((p) => p.path === "/learn")!;
 
 const frac = (r: Ratio) => `${r.numerator} of ${r.denominator}`;
 
@@ -84,7 +87,7 @@ export default function LearnPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold">Learn</h1>
+      <PageHeader title="Learn" color={page.color} icon={GraduationCap} description={page.purpose} />
       {runErr && (
         <Banner tone="danger" title="Calibration not run">
           {runErr.message}

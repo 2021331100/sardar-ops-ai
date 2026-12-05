@@ -1,6 +1,7 @@
 // Owner: Sagor. Platform health (R13, R17, statement §14B): instances, worker, queue, actions, API rate and
 // p95, breakers, the three alerts with last fire/clear, the platform's own SLO and its latest spans.
-import { Badge, Empty, KeyValue, Mono, Panel, Skeleton, Stat, Table, Timestamp, type Column } from "../../ui";
+import { Server } from "lucide-react";
+import { Badge, Empty, KeyValue, Mono, PageHeader, PAGES, Panel, Skeleton, Stat, Table, Timestamp, type Column } from "../../ui";
 import {
   usePlatformAlerts,
   usePlatformSpans,
@@ -10,6 +11,8 @@ import {
   type PlatformStatus,
   type SpanRow,
 } from "./usePlatformStatus";
+
+const page = PAGES.find((p) => p.path === "/platform")!;
 
 type Instance = NonNullable<PlatformStatus["instances"]>[number];
 type Breaker = NonNullable<PlatformStatus["breakers"]>[number];
@@ -106,7 +109,7 @@ export default function PlatformPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-lg font-semibold">Platform</h1>
+      <PageHeader title="Platform" color={page.color} icon={Server} description={page.purpose} />
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
         <Stat label="Request rate" value={fmt(api?.rate_per_min_5m)} unit="/min" hint="last 5 min, both instances" />

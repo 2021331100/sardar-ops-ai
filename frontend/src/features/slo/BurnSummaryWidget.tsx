@@ -51,11 +51,21 @@ export default function BurnSummaryWidget() {
           rows={worst}
           rowKey={(i) => i.id}
           columns={[
-            { id: "id", header: "Incident", mono: true, cell: (i) => <Link className="text-accent underline" to={`/incidents/${i.id}`}>{i.id}</Link> },
-            { id: "service", header: "Service", mono: true, cell: (i) => i.service },
+            {
+              // the service sits under the ID, so the six facts fit a half-width panel without scrolling
+              id: "id",
+              header: "Incident",
+              mono: true,
+              cell: (i) => (
+                <span className="flex flex-col">
+                  <Link className="text-accent underline" to={`/incidents/${i.id}`}>{i.id}</Link>
+                  <span className="text-text-3">{i.service}</span>
+                </span>
+              ),
+            },
             { id: "sev", header: "Severity", cell: (i) => <SeverityBadge severity={i.severity} /> },
             { id: "burn", header: "Burn", numeric: true, cell: (i) => burn(i.sli!.single_window_burn) },
-            { id: "tiers", header: "Firing tiers", cell: (i) => i.sli!.tiers.filter((t) => t.firing).map((t) => t.tier).join(", ") || "none" },
+            { id: "tiers", header: "Tiers", cell: (i) => i.sli!.tiers.filter((t) => t.firing).map((t) => t.tier).join(", ") || "none" },
             { id: "budget", header: "Budget left", cell: (i) => <BudgetMeter remaining={i.sli!.budget_remaining_ratio} compact /> },
           ]}
         />
