@@ -47,6 +47,20 @@ Without a key everything still works: the reasoning port falls back to the rules
 
 nginx (optional, for the R17 demo): on Ubuntu, `sudo apt install nginx`.
 
+### Hooks (guardrails for the people and the coding assistant)
+
+The team's rules are enforced by hooks, not only written down.
+
+| Hook | Where | What it does |
+|---|---|---|
+| Claude Code `PreToolUse` on file edits | `.claude/team-hooks/protect-paths.sh` | Refuses edits to `pset_final/` (organizer pack, read-only) and to `.env` (secrets) |
+| Claude Code `PreToolUse` on `git` / `gh` | `.claude/team-hooks/guard-commit.sh` | Refuses a commit or PR text with an AI attribution line, and a direct push to `main` |
+| Claude Code `PostToolUse` on file edits | `.claude/team-hooks/check-edited.sh` | Checks the file just edited: `ruff` for backend Python, the architecture test for `sardar/domain/**` (standard library only), `tsc` for the frontend, a YAML parse for `config/` |
+| git `pre-commit` | `.githooks/pre-commit` | Refuses staged `pset_final/` or `.env` files; runs `ruff`, the architecture test and `tsc` on what is staged |
+| git `commit-msg` | `.githooks/commit-msg` | Refuses an AI attribution line in the message |
+
+The Claude Code hooks are in `.claude/settings.json` and load by themselves. The git hooks are opt-in: run `make hooks` once per clone. `git commit --no-verify` skips them for one commit.
+
 ## 2. Configuration
 
 Everything that changes behaviour is a YAML file in `config/`, read fresh on each request. No restart is needed.
