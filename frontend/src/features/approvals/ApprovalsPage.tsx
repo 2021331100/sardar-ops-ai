@@ -10,6 +10,7 @@ import {
   ActionKindBadge,
   ApprovalBadge,
   Badge,
+  Banner,
   Button,
   ConfirmDialog,
   Mono,
@@ -157,6 +158,11 @@ export default function ApprovalsPage() {
     <div className="flex flex-col gap-5">
       <PageHeader title="Approvals" color={page.color} icon={CheckSquare} description={page.purpose} />
       <ErrorBanner title="Could not load approvals" error={pending.error} />
+      {block && (
+        <Banner tone="warning" title={`You are acting as ${role}, which cannot approve`}>
+          Approve, Reject and Escalate need role {approvers.join(" or ")}. Switch "Acting as" at the top right.
+        </Banner>
+      )}
       <Panel
         color="plum"
         icon={Hourglass}
