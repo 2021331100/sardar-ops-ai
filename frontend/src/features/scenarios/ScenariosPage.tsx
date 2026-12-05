@@ -69,7 +69,7 @@ function HowItWorks() {
 }
 
 /** The run being followed: data loaded, Observe running, then the incident(s) it opened with a link. */
-function LiveRun({ run }: { run: RunSummary }) {
+function LiveRun({ run, autoOpen = false }: { run: RunSummary; autoOpen?: boolean }) {
   const navigate = useNavigate();
   const detail = useQuery({
     queryKey: ["run", run.id],
@@ -90,6 +90,12 @@ function LiveRun({ run }: { run: RunSummary }) {
 
   const observe: StepState = found || quiet ? "done" : "active";
   const incident: StepState = found ? "done" : "upcoming";
+
+  // A run started on this page goes straight to its incident: one click from scenario to the workflow.
+  const first = incidents[0]?.id;
+  useEffect(() => {
+    if (autoOpen && first) navigate(`/incidents/${first}`);
+  }, [autoOpen, first, navigate]);
 
   return (
     <Panel
@@ -248,7 +254,7 @@ export default function ScenariosPage() {
         </Banner>
       )}
 
-      {following ? <LiveRun key={following.id} run={following} /> : <HowItWorks />}
+      {following ? <LiveRun key={following.id} run={following} autoOpen={last !== null && following.id === last.id} /> : <HowItWorks />}
 
       <Panel icon={ListChecks} color="ochre" title="Pick a scenario" description="Each Run is a new run; earlier runs are kept." flush>
         {scenarios.isLoading ? (
