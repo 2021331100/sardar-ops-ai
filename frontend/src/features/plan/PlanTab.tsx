@@ -332,7 +332,7 @@ export default function PlanTab({ incidentId }: { incidentId: string }) {
                 canApprove,
                 approvers,
                 isLatest,
-                busy: execute.isPending,
+                running: execute.isPending && !execute.variables?.dryRun ? execute.variables?.action.id : undefined,
                 onDecide: (action, decision) => setDeciding({ action, decision }),
                 onRun: run,
                 keyOf: (a) => keys[slot(a)],
@@ -445,7 +445,8 @@ interface ColumnArgs {
   canApprove: boolean;
   approvers: string[];
   isLatest: boolean;
-  busy: boolean;
+  /** the step whose run is in flight: only its button spins, the others wait for it */
+  running: string | undefined;
   onDecide: (a: PlanAction, d: Decision) => void;
   onRun: (a: PlanAction, dryRun: boolean) => void;
   keyOf: (a: PlanAction) => string | undefined;
@@ -454,7 +455,11 @@ interface ColumnArgs {
 }
 
 /** The execute button's words for a step, given its saga (a revert PR is opened, then merged). */
-function executeLabel(a: PlanAction, saga: Saga | undefined, key: string | undefined): string {
+function executeLabel(a: PlanAction, saga: Saga | undefined, key: string | undefined, running: boolean): string {
+  if (running && a.kind === "open_revert_pr") {
+    // opening builds the branch and runs CI, a few seconds: say so instead of "again"
+    return !saga || saga.status === "compensated" ? "Opening PR" : "Merging";
+  }
   if (a.kind === "escalate") return "Escalate";
   if (a.kind === "ask_operator") return "Ask operator";
   if (a.kind === "open_revert_pr") {
@@ -594,11 +599,11 @@ function stepColumns(c: ColumnArgs): Column<PlanAction>[] {
             <Button
               size="sm"
               variant={a.kind === "escalate" ? "danger" : pending ? "ghost" : "secondary"}
-              disabledReason={block ?? sagaBlock}
-              loading={c.busy}
+              disabledReason={block ?? sagaBlock ?? (c.running && c.running !== a.id ? "Another step is running" : undefined)}
+              loading={c.running === a.id}
               onClick={() => c.onRun(a, false)}
             >
-              {executeLabel(a, saga, key)}
+              {executeLabel(a, saga, key, c.running === a.id)}
             </Button>
           </div>
         );
