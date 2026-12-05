@@ -3,7 +3,7 @@
 #   backend/**/*.py   -> ruff on that file; for sardar/domain/** also the architecture test (stdlib only)
 #   frontend/**/*.ts? -> TypeScript type check of the frontend
 #   config/*.yaml     -> the YAML must still parse
-# Exit 2 sends the error back to Claude; nothing is changed by this hook.
+# Exit 2 reports the error back to the editor that made the change; nothing is changed by this hook.
 . "$(dirname "$0")/_input.sh"
 f=$(hook_field tool_input.file_path)
 [ -n "$f" ] || exit 0

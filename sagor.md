@@ -1,6 +1,6 @@
 # sagor.md — Platform Core, Lifecycle, Store ও Reliability (Team Lead)
 
-> **Claude-এর জন্য:** তুমি Sagor-কে সাহায্য করছ। আগে `CLAUDE.md` আর `CONTRACTS.md` পুরো পড়ো, তারপর এই ফাইল। Sagor-এর সাথে বাংলায় কথা বলবে।
+> আগে `CONTRIBUTING.md` আর `CONTRACTS.md` পড়ো, তারপর এই ফাইল।
 > শুধু নিচের "তোমার ফাইল" তালিকার ফাইল এডিট করবে। Branch: `sagor/core`।
 
 ## এক নজরে

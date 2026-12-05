@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Git commit-msg (installed by `make hooks`): team rule (CLAUDE.md 4), no AI attribution in commit messages.
+# Git commit-msg (installed by `make hooks`): team rule (CONTRIBUTING.md 3), no AI attribution in commit messages.
 if grep -Eiq 'Co-Authored-By:|Generated with \[?Claude|noreply@anthropic\.com' "$1"; then
-  echo "commit-msg: remove the AI attribution line from the message (CLAUDE.md rule 4)" >&2
+  echo "commit-msg: remove the AI attribution line from the message (CONTRIBUTING.md rule 3)" >&2
   exit 1
 fi
 exit 0

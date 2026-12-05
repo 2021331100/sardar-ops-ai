@@ -10,6 +10,7 @@ import OverviewPage from "../features/overview/OverviewPage";
 import PlatformPage from "../features/platform/PlatformPage";
 import ScenariosPage from "../features/scenarios/ScenariosPage";
 import SloPage from "../features/slo/SloPage";
+import { NotFound, RouteError } from "./NotFound";
 import { Placeholder } from "./Placeholder";
 import { Shell } from "./Shell";
 
@@ -23,6 +24,7 @@ export const router = createBrowserRouter([
   {
     path: "/",
     element: <Shell />,
+    errorElement: <RouteError />,
     children: [
       { index: true, element: <OverviewPage /> },
       { path: "incidents", element: <IncidentsPage /> },
@@ -36,6 +38,7 @@ export const router = createBrowserRouter([
       ...(import.meta.env.DEV
         ? [{ path: "__ui", element: <Suspense fallback={null}><UiPreview /></Suspense> }]
         : []),
+      { path: "*", element: <NotFound /> },
     ],
   },
 ]);

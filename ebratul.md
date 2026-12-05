@@ -1,6 +1,6 @@
 # ebratul.md — Decide, Remediate, Verify, Autonomy ও Design System
 
-> **Claude-এর জন্য:** তুমি Ebratul-কে সাহায্য করছ। আগে `CLAUDE.md` আর `CONTRACTS.md` পুরো পড়ো, তারপর এই ফাইল। Ebratul-এর সাথে বাংলায় কথা বলবে।
+> আগে `CONTRIBUTING.md` আর `CONTRACTS.md` পড়ো, তারপর এই ফাইল।
 > শুধু নিচের "তোমার ফাইল" তালিকার ফাইল এডিট করবে। Branch: `ebratul/remediate`।
 
 ## এক নজরে
