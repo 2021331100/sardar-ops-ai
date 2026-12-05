@@ -406,9 +406,22 @@ class RemediationService:
         action.approval_state = state
         self.repo.update_action(stored.plan.id, action)
 
+    def _stale(self, row: ApprovalRow) -> str | None:
+        """Why a pending approval no longer asks anything of a person, or None while it still does.
+        A newer plan replaces the old one's steps, and a resolved incident has nothing left to approve."""
+        incident = self.command.get(row.incident_id)
+        if incident.status is Status.RESOLVED:
+            return f"{row.incident_id} is resolved"
+        plans = self.repo.plans_for(row.incident_id)
+        if plans and plans[-1].plan.id != row.plan_id:
+            return f"{row.plan_id} was replaced by {plans[-1].plan.id}"
+        return None
+
     def pending_approvals(self) -> list[dict]:
         out = []
         for row in self.repo.approvals("pending"):
+            if self._stale(row):
+                continue
             stored = self.repo.get_plan(row.plan_id)
             action = next((a for a in stored.plan.actions if a.id == row.action_id), None) if stored else None
             out.append({**to_jsonable(row),
@@ -434,7 +447,11 @@ class RemediationService:
                        "timeout_minutes": self.config.approval_timeout_minutes,
                        "on_timeout": self.config.approval_on_timeout}
             incident = self.command.get(row.incident_id)
-            if incident.status in ESCALATABLE_FROM:
+            stale = self._stale(row)
+            if stale:
+                payload["stale"] = stale
+            # Only a question still open escalates: an old plan's step timing out must not escalate the live plan.
+            if incident.status in ESCALATABLE_FROM and not stale:
                 self._escalate(row.incident_id, f"approval for {row.action_id} timed out after "
                                f"{self.config.approval_timeout_minutes} min", "auto-agent", AGENT_ROLE,
                                stored=stored, first=(E.APPROVAL_TIMED_OUT, payload))

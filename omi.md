@@ -1,8 +1,7 @@
 # omi.md — AI Agent, Correlate, Attribution, Guardrails ও Learn
 
-> **Claude-এর জন্য:** তুমি Omi-কে সাহায্য করছ। আগে `CLAUDE.md` আর `CONTRACTS.md` পুরো পড়ো, তারপর এই ফাইল। Omi-র সাথে বাংলায় কথা বলবে।
+> আগে `CONTRIBUTING.md` আর `CONTRACTS.md` পড়ো, তারপর এই ফাইল।
 > শুধু নিচের "তোমার ফাইল" তালিকার ফাইল এডিট করবে। Branch: `omi/agent`।
-> Claude API কোড লেখার আগে session-এ `claude-api` skill থাকলে সেটা লোড করো (model ID, tool use, structured output)।
 
 ## এক নজরে
 তুমি সিদ্ধান্ত ২-এর মালিক: **"যে service fail করছে সেটাই কি ভাঙা জিনিস?"** আর এই প্রজেক্টের **AI অংশটাও তোমার।**

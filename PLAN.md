@@ -11,7 +11,7 @@
 | **Omi** | Correlate, attribution, Claude agent, guardrails, learn, cause UI | [omi.md](omi.md) |
 | **Ebratul** | Safety chain, remediation, verify, autonomy, **design system** | [ebratul.md](ebratul.md) |
 
-Shared types, ports, events, API আর ফাইল ownership: [CONTRACTS.md](CONTRACTS.md)। যেকোনো Claude session-এর শুরু: [CLAUDE.md](CLAUDE.md)।
+Shared types, ports, events, API আর ফাইল ownership: [CONTRACTS.md](CONTRACTS.md)। টিমের নিয়ম: [CONTRIBUTING.md](CONTRIBUTING.md)।
 
 ---
 

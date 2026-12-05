@@ -105,17 +105,29 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const [reason, setReason] = useState("");
   const [pending, setPending] = useState(false);
+  // Set when the person pressed confirm without a reason: the field then says what is missing.
+  const [tried, setTried] = useState(false);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
   const busy = Boolean(loading || pending);
 
   useEffect(() => {
-    if (open) setReason("");
+    if (open) {
+      setReason("");
+      setTried(false);
+    }
   }, [open]);
 
   const trimmed = reason.trim();
   const missing = requireReason && trimmed.length < minReasonLength;
 
   const submit = async () => {
-    if (missing || busy) return;
+    if (busy) return;
+    if (missing) {
+      // The confirm button stays pressable: a silent no-op reads as a broken button.
+      setTried(true);
+      reasonRef.current?.focus();
+      return;
+    }
     const result = onConfirm(trimmed);
     if (result instanceof Promise) {
       setPending(true);
@@ -143,7 +155,6 @@ export function ConfirmDialog({
             variant={tone === "danger" ? "danger" : "primary"}
             onClick={submit}
             loading={busy}
-            disabledReason={missing ? `Write a reason (at least ${minReasonLength} characters)` : undefined}
           >
             {confirmLabel}
           </Button>
@@ -153,8 +164,13 @@ export function ConfirmDialog({
       <div className="flex flex-col gap-3">
         {children}
         {requireReason && (
-          <Field label={reasonLabel}>
+          <Field
+            label={reasonLabel}
+            hint={`Required, at least ${minReasonLength} characters`}
+            error={tried && missing ? `Write a ${reasonLabel.toLowerCase()} first (at least ${minReasonLength} characters)` : undefined}
+          >
             <Textarea
+              ref={reasonRef}
               data-autofocus
               value={reason}
               onChange={(e) => setReason(e.target.value)}
