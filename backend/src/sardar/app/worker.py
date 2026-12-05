@@ -5,7 +5,10 @@
   JOB_HANDLERS (deps.JOB_MODULES); a topic with no handler stays queued, it is never dropped.
 - Domain errors (unknown run, invalid transition ...) are permanent: the job is dead-lettered at once.
   VersionConflict and unexpected errors are retried up to worker.max_attempts.
-- Writes a heartbeat every worker.heartbeat_seconds (dead-man's switch, /ready) and runs periodic hooks.
+- Writes a heartbeat every worker.heartbeat_seconds from its own thread (dead-man's switch, /ready), so a
+  long job such as an LLM-backed attribution does not make a live worker look dead. The beat stops when the
+  main loop has made no progress for lease_seconds, so a hung worker still trips the switch. Periodic hooks
+  run on the main loop.
 - Evaluates the three platform alerts every platform.alert_eval_seconds (the API instances do too, so the
   dead-man's switch still fires when this process is gone). Logs are JSON lines with trace ids (R13).
 - The API never runs remediation inline; it only enqueues.
@@ -18,6 +21,7 @@ from __future__ import annotations
 import os
 import signal
 import socket
+import threading
 import time
 from collections.abc import Callable
 
@@ -69,6 +73,19 @@ class Worker:
         self.owner = owner
         self.lease_seconds = lease_seconds
         self.max_attempts = max_attempts
+        self.current: dict | None = None  # the job being handled: {"id", "topic", "started"} (monotonic)
+        self.progress_at = time.monotonic()  # the main loop's last sign of life
+
+    def alive(self) -> None:
+        self.progress_at = time.monotonic()
+
+    def beat(self) -> None:
+        job = self.current
+        info: dict = {"pid": os.getpid(), "topics": sorted(self.handlers)}
+        if job:
+            info["job"] = {"id": job["id"], "topic": job["topic"],
+                           "running_seconds": round(time.monotonic() - job["started"], 1)}
+        self.svc.store.beat("worker", self.owner, info)
 
     def process_once(self) -> dict | None:
         """Claim and run at most one job. Returns {"job": id, "result": applied|retry|dead|lost} or None."""
@@ -76,6 +93,7 @@ class Worker:
         if job is None:
             return None
         handler = self.handlers[job["topic"]]
+        self.current = {"id": job["id"], "topic": job["topic"], "started": time.monotonic()}
         try:
             with self.svc.span(f"job.{job['topic']}", job_id=job["id"], attempt=job["attempts"]):
                 handler(job["payload"], self.svc)
@@ -90,16 +108,60 @@ class Worker:
                                              self.max_attempts)
         else:
             result = "applied" if self.svc.store.complete_job(job["id"], self.owner) else "lost"
+        finally:
+            self.current = None
+            self.alive()
         telemetry.record_job(job["topic"], result)
         return {"job": job["id"], "topic": job["topic"], "result": result}
 
     def tick_periodic(self) -> None:
-        self.svc.store.beat("worker", self.owner, {"pid": os.getpid(), "topics": sorted(self.handlers)})
+        self.beat()
+        self.run_hooks()
+
+    def run_hooks(self) -> None:
         for fn in self.periodic:
             try:
                 fn(self.svc)
             except Exception as exc:  # a broken hook must not stop the worker
                 telemetry.log.warning("periodic %s failed: %s", getattr(fn, "__name__", fn), exc)
+
+
+class Heartbeat:
+    """Beats for `worker` every `every` seconds from a daemon thread, while the main loop is live.
+
+    Live means the main loop made progress within `stall_after` seconds (the job lease): a job that runs
+    longer than its lease is reclaimed by another worker anyway, so this one is reported as stalled.
+    """
+
+    def __init__(self, worker: Worker, every: float, stall_after: float) -> None:
+        self.worker = worker
+        self.every = every
+        self.stall_after = stall_after
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="worker-heartbeat", daemon=True)
+
+    def beat_once(self) -> bool:
+        """Write one beat if the main loop is live. Returns whether it wrote."""
+        if time.monotonic() - self.worker.progress_at > self.stall_after:
+            return False
+        try:
+            self.worker.beat()
+        except Exception as exc:  # a locked store must not kill the thread; the next beat tries again
+            telemetry.log.warning("heartbeat failed: %s", exc)
+            return False
+        return True
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self.beat_once()
+            self._stop.wait(self.every)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=self.every + 1)
 
 
 _running = True
@@ -141,11 +203,14 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _stop)
     telemetry.log.info("worker started: %s topics=%s db=%s", worker.owner, sorted(worker.handlers),
                        settings().db_path)
-    last_beat = last_eval = 0.0
+    heartbeat = Heartbeat(worker, float(cfg["heartbeat_seconds"]), float(cfg["lease_seconds"]))
+    heartbeat.start()
+    last_hooks = last_eval = 0.0
     while _running:
-        if time.monotonic() - last_beat >= cfg["heartbeat_seconds"]:
-            worker.tick_periodic()
-            last_beat = time.monotonic()
+        worker.alive()
+        if time.monotonic() - last_hooks >= cfg["heartbeat_seconds"]:
+            worker.run_hooks()
+            last_hooks = time.monotonic()
         if time.monotonic() - last_eval >= platform_settings()["alert_eval_seconds"]:
             try:
                 evaluate_platform_alerts(worker.svc)
@@ -157,6 +222,7 @@ def main() -> None:
             telemetry.log.info("%s %s -> %s", done["job"], done["topic"], done["result"])
         else:
             time.sleep(cfg["poll_seconds"])
+    heartbeat.stop()
     telemetry.flush()
     telemetry.log.info("worker stopped")
 
