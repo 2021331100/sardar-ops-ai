@@ -87,7 +87,7 @@ describe("incident workflow", () => {
     ]);
     expect(v.current).toBe("plan");
     expect(states(v)).toMatchObject({ plan: "blocked", approve: "upcoming", execute: "upcoming" });
-    expect(v.steps.find((s) => s.id === "plan")?.detail).toBe("Refused by action_budget");
+    expect(v.steps.find((s) => s.id === "plan")?.detail).toBe("Hourly action limit reached");
     expect(v.steps.find((s) => s.id === "approve")?.detail).toBeUndefined();
   });
 

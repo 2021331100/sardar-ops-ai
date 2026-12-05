@@ -131,6 +131,19 @@ function escalationReason(events: HistoryEvent[]): string | undefined {
 }
 
 /** The guard that refused, from the newest escalation, e.g. "action_budget". */
+// The guard's own name means nothing to the person reading the step; say what it found instead.
+const GUARD_REASON: Record<string, string> = {
+  action_budget: "Hourly action limit reached",
+  human_recency: "A person changed it recently",
+  emergency: "Emergency change in place",
+  self_heal_ownership: "A controller would undo it",
+  sync_window: "Outside the change window",
+  idempotency: "Already run once",
+  blast_radius: "Reaches too many callers",
+  autonomy: "Needs a higher autonomy level",
+  approval: "Approval refused or timed out",
+};
+
 function escalationGuard(events: HistoryEvent[]): string | undefined {
   const e = [...events].reverse().find((x) => x.type === "incident_escalated");
   const g = (e?.payload?.guard as { guard?: unknown } | undefined)?.guard;
@@ -188,7 +201,7 @@ export function workflowOf(
           : undefined,
     plan:
       escalated && current === "plan" && escalationGuard(cycle)
-        ? `Refused by ${escalationGuard(cycle)}`
+        ? (GUARD_REASON[escalationGuard(cycle)!] ?? `Refused by ${escalationGuard(cycle)}`)
         : failed && current === "plan"
           ? "Verify failed, plan again"
           : inc.plan_ids.length
