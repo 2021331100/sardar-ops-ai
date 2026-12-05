@@ -27,8 +27,11 @@ export interface PlatformStatus {
   adapters: Record<string, string>;
   fixture_reading: string;
   read_only?: boolean;
-  /** "store_read_only", "worker", or the name of an open circuit breaker */
+  /** "store_read_only", "worker", "metrics_collector" (R7: Prometheus no longer scrapes the OTel Collector),
+   * or the name of an open circuit breaker */
   degraded?: string[];
+  /** health of the selected metrics port; null when it is the fixture */
+  metrics_port?: { state: string; reason: string; checked_at?: string } | null;
   worker?: {
     alive: boolean;
     reason?: string;
