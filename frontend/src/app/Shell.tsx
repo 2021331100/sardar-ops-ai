@@ -129,10 +129,22 @@ function DegradedBanner() {
   const others = (data.degraded ?? []).filter((d) => d !== "store_read_only");
   if (others.length === 0) return null;
   const worker = others.includes("worker");
-  const breakers = others.filter((d) => d !== "worker");
+  const collector = others.includes("metrics_collector");
+  const breakers = others.filter((d) => d !== "worker" && d !== "metrics_collector");
+  const title = worker
+    ? "Worker not running"
+    : collector && breakers.length === 0
+      ? "Telemetry collector unavailable"
+      : "Dependency unavailable";
   return (
-    <Banner tone="warning" title={worker ? "Worker not running" : "Dependency unavailable"} className="rounded-none">
+    <Banner tone="warning" title={title} className="rounded-none">
       {worker && <>{data.worker?.reason ?? "No heartbeat"}: queued runs and actions wait until it is back. </>}
+      {collector && (
+        <>
+          Prometheus no longer receives metrics from the OTel Collector. SLO figures use the samples it already
+          holds; newer ones appear once the Collector is back, counted once.{" "}
+        </>
+      )}
       {breakers.length > 0 && <>Circuit open: {breakers.join(", ")}. </>}
       Incident data stays readable.
     </Banner>
