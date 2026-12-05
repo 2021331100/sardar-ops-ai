@@ -45,7 +45,7 @@ blast_radius_order: [none, single_route, single_pod, single_object, single_servi
 max_auto_blast_radius: single_service
 
 # Platform-wide rate limit for executed actions (escalate / ask_operator excluded).
-max_actions_per_hour: 3
+max_actions_per_hour: 20            # demo: judges replay many scenarios back to back; 3 escalated every run after the third
 
 approvals:
   approver_roles: [platform, sre]

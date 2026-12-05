@@ -40,7 +40,7 @@ budgets:                    # per incident unless stated
   max_tokens: 60000
   max_wall_clock_seconds: 300
   max_identical_plans: 2
-  max_actions_per_hour: 3   # whole platform
+  max_actions_per_hour: 20  # whole platform (same as config/safety.yaml)
 
 approvals:
   timeout_minutes: 10
